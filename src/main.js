@@ -11,6 +11,8 @@ const QRCode = require('qrcode');
 const yt = require('./lib/youtube');
 const bible = require('./lib/bible');
 const playbackLib = require('./lib/playback');
+const folderLib = require('./lib/folder');
+const updaterLib = require('./lib/updater');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -188,9 +190,17 @@ function loadLibrary() {
   try {
     const raw = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
     if (raw && Array.isArray(raw.tabs) && raw.tabs.length) {
+      const normGroups = (groups) => {
+        for (const g of groups || []) {
+          if (!Array.isArray(g.items)) g.items = [];
+          if (!Array.isArray(g.groups)) g.groups = []; // sub-álbuns (pasta-fonte)
+          normGroups(g.groups);
+        }
+      };
       for (const t of raw.tabs) {
         if (!Array.isArray(t.items)) t.items = [];
         if (!Array.isArray(t.groups)) t.groups = []; // biblioteca antiga, sem álbuns
+        normGroups(t.groups);
       }
       return ensureServices(ensureScreens(ensureBibleTab(raw)));
     }
@@ -250,11 +260,57 @@ function toggleMute() {
 }
 
 function withLocalUrl(item) {
-  if (!item || item.type !== 'file' || !item.file) return item;
+  if (!item || item.type !== 'file') return item;
+  // Arquivo de pasta-fonte: fica onde está no PC (não é copiado) e é
+  // servido pelo servidor local só se estiver dentro da pasta escolhida.
+  if (item.path) {
+    const url = remoteInfo && !remoteInfo.error
+      ? `http://127.0.0.1:${remoteInfo.port}/pasta/${Buffer.from(item.path).toString('base64url')}`
+      : 'file://' + item.path;
+    return { ...item, url };
+  }
+  if (!item.file) return item;
   const url = remoteInfo && !remoteInfo.error
     ? `http://127.0.0.1:${remoteInfo.port}/arquivos/${encodeURIComponent(item.file)}`
     : 'file://' + path.join(filesDir(), item.file);
   return { ...item, url };
+}
+
+// Pastas escolhidas como fonte (raízes permitidas no servidor local).
+function folderRoots() {
+  const roots = [];
+  const walk = (groups) => {
+    for (const g of groups || []) {
+      if (g.kind === 'folder' && g.folderPath) roots.push(g.folderPath);
+      walk(g.groups);
+    }
+  };
+  for (const t of (library && library.tabs) || []) walk(t.groups);
+  return roots;
+}
+
+// Relê as pastas-fonte (no máximo a cada 15s) para o celular também ver
+// arquivo novo/apagado sem precisar abrir o operador. Quem preserva
+// nome/resume/posições é o refreshFolderGroup.
+let lastFolderScan = 0;
+function refreshFolderGroups(force = false) {
+  if (!library) return false;
+  const now = Date.now();
+  if (!force && now - lastFolderScan < 15000) return false;
+  lastFolderScan = now;
+  let changed = false;
+  const walk = (groups) => (groups || []).map((g) => {
+    if (g.kind === 'folder' && g.folderPath) {
+      const fresh = folderLib.refreshFolderGroup(g, folderLib.scanFolder(g.folderPath));
+      if (JSON.stringify(fresh) !== JSON.stringify(g)) changed = true;
+      return fresh;
+    }
+    if (g.groups && g.groups.length) return { ...g, groups: walk(g.groups) };
+    return g;
+  });
+  for (const t of library.tabs) t.groups = walk(t.groups);
+  if (changed) { saveLibrary(); send('library', library); }
+  return changed;
 }
 
 function setPlayback(patch) {
@@ -270,18 +326,58 @@ function currentTab() {
   return (library.tabs || []).find((t) => t.id === playback.tabId) || library.tabs[0];
 }
 
-// Lista atual: itens soltos da aba ou itens de um álbum (grupo) dela.
+// Lista atual: itens soltos da aba ou itens de um álbum (em qualquer
+// nível: sub-álbum de pasta-fonte também vale).
 function listFor(tabId, groupId) {
   const tab = library.tabs.find((t) => t.id === tabId);
   if (!tab) return null;
   if (!groupId) return tab.items;
-  const group = (tab.groups || []).find((g) => g.id === groupId);
+  const group = folderLib.findGroup(tab.groups, groupId);
   return group ? group.items : null;
 }
 
+function currentGroup() {
+  const tab = library.tabs.find((t) => t.id === playback.tabId);
+  return tab && playback.groupId ? folderLib.findGroup(tab.groups, playback.groupId) : null;
+}
+
+// "Continuar de onde parei" (interruptor por álbum, desligado nos cultos):
+// se o álbum tem resume ligado e há posição guardada deste item, retoma
+// dali — a não ser que estivesse pertinho do fim, aí recomeça.
+function resumeStartAt() {
+  const group = currentGroup();
+  if (!group || !group.resume || !playback.item) return 0;
+  const saved = group.positions && group.positions[playback.item.id];
+  if (!saved) return 0;
+  const t = typeof saved === 'number' ? saved : Number(saved.t) || 0;
+  const d = typeof saved === 'number' ? 0 : Number(saved.d) || 0;
+  if (t < 10) return 0;
+  if (d > 0 && (t > d - 30 || t > d * 0.95)) return 0;
+  return Math.floor(t);
+}
+
+function applyStartAt() {
+  playback.startAt = resumeStartAt();
+  if (playback.startAt) playback.position = playback.startAt;
+}
+
 function projectIndex(tabId, groupId, index, itemSnapshot) {
+  saveCurrentPosition();
   playbackLib.project(playback, { tabId, groupId: groupId || null, index, item: itemSnapshot }, listFor);
+  applyStartAt();
   return setPlayback({});
+}
+
+// Guarda a posição atual se o álbum retoma de onde parou.
+let positionSaveTimer = null;
+function saveCurrentPosition(clear = false) {
+  const group = currentGroup();
+  if (!group || !group.resume || !playback.item) return;
+  if (!group.positions) group.positions = {};
+  if (clear || playback.position < 10) delete group.positions[playback.item.id];
+  else group.positions[playback.item.id] = { t: Math.floor(playback.position), d: Math.floor(playback.duration || 0) };
+  clearTimeout(positionSaveTimer);
+  positionSaveTimer = setTimeout(saveLibrary, 600);
 }
 
 // Fila de reprodução: itens enfileirados tocam um depois do outro quando o
@@ -293,7 +389,9 @@ function enqueue(refs) {
 }
 
 function playNext() {
+  saveCurrentPosition();
   playbackLib.next(playback, listFor);
+  applyStartAt();
   return setPlayback({});
 }
 
@@ -368,6 +466,11 @@ function serviceVideoJs(code) {
 // Não há contorno de DRM aqui; o aviso aparece ao adicionar o serviço.
 function openService(service) {
   if (!service || !/^https:\/\//.test(service.url || '')) return playback;
+  // Abrir o serviço PAUSA o que estava tocando atrás (filme local, hino
+  // ou plano B) — era o bug do Prime abrindo com o filme tocando junto.
+  saveCurrentPosition();
+  if (projectionFallback) fallbackVideoJs('v.pause();');
+  playback.playing = false;
   if (!serviceWin || serviceWin.isDestroyed()) {
     const displays = screen.getAllDisplays();
     const target = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) || displays[0];
@@ -398,7 +501,7 @@ function openService(service) {
   serviceWin.focus();
   for (const ms of [1200, 3000]) setTimeout(applyFallbackVolume, ms);
   return setPlayback({
-    mode: 'service', item: null, bible: null, screen: null, playing: true,
+    mode: 'service', item: null, bible: null, screen: null, playing: true, position: 0, duration: 0,
     service: { id: service.id || null, name: service.name, url: service.url },
   });
 }
@@ -453,6 +556,39 @@ function openYoutubeBrowse() {
   return true;
 }
 
+// Espelho da tela do serviço no celular: foto periódica da janela.
+// HONESTIDADE: vídeo protegido (Widevine) pode sair preto na foto em
+// alguns serviços; a navegação/catálogo aparece e dá para tocar nela.
+async function serviceScreen() {
+  if (!serviceWin || serviceWin.isDestroyed()) return null;
+  const image = await serviceWin.webContents.capturePage();
+  const size = image.getSize();
+  const resized = size.width > 960 ? image.resize({ width: 960 }) : image;
+  return resized.toJPEG(62);
+}
+
+// Toque do celular na foto do serviço = clique de verdade na janela da
+// TV, na mesma proporção. Arrastar = rolagem (roda do mouse).
+function serviceTap(xRatio, yRatio) {
+  if (!serviceWin || serviceWin.isDestroyed()) return;
+  const [w, h] = serviceWin.getContentSize();
+  const x = Math.round(Math.min(1, Math.max(0, Number(xRatio) || 0)) * w);
+  const y = Math.round(Math.min(1, Math.max(0, Number(yRatio) || 0)) * h);
+  serviceWin.focus();
+  serviceWin.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+  serviceWin.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+  serviceWin.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+}
+
+function serviceScroll(deltaY) {
+  if (!serviceWin || serviceWin.isDestroyed()) return;
+  const [w, h] = serviceWin.getContentSize();
+  serviceWin.webContents.sendInputEvent({
+    type: 'mouseWheel', x: Math.round(w / 2), y: Math.round(h / 2),
+    deltaY: Math.round(Number(deltaY) || 0), canScroll: true,
+  });
+}
+
 function handleCommand(cmd) {
   // Comandos do operador e do celular passam pelo mesmo caminho.
   const type = cmd && cmd.type;
@@ -492,6 +628,24 @@ function handleCommand(cmd) {
     }
     return playback;
   }
+  if (type === 'service-tap') { serviceTap(cmd.x, cmd.y); return playback; }
+  if (type === 'service-scroll') { serviceScroll(cmd.deltaY); return playback; }
+  // Posição/duração avisadas pela projeção (barra de progresso e
+  // "continuar de onde parei"). Não redesenha o operador inteiro:
+  // manda só o canal 'progress' para ele atualizar a barrinha.
+  if (type === 'progress') {
+    if (cmd.playSeq === playback.playSeq && playback.mode === 'item') {
+      playback.position = Math.max(0, Number(cmd.position) || 0);
+      if (Number(cmd.duration) > 0) playback.duration = Number(cmd.duration);
+      if (operatorWin && !operatorWin.isDestroyed()) {
+        operatorWin.webContents.send('progress', {
+          position: playback.position, duration: playback.duration, playing: playback.playing,
+        });
+      }
+      saveCurrentPosition();
+    }
+    return playback;
+  }
   if (type === 'sort-mode') {
     const modes = ['auto', 'numeric', 'alpha', 'playlist', 'date'];
     if (modes.includes(cmd.mode)) {
@@ -515,12 +669,14 @@ function handleCommand(cmd) {
     if (type === 'play' || (type === 'toggle' && !playback.playing)) serviceVideoJs('v.play();');
     else if (type === 'pause' || (type === 'toggle' && playback.playing)) serviceVideoJs('v.pause();');
     else if (type === 'seek') serviceVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
+    else if (type === 'seek-to') serviceVideoJs(`v.currentTime = ${Math.max(0, Number(cmd.seconds) || 0)};`);
   }
   if (projectionFallback) {
     if (['black', 'welcome', 'screen'].includes(type)) loadProjectionPage();
     else if (type === 'play' || (type === 'toggle' && !playback.playing)) fallbackVideoJs('v.play();');
     else if (type === 'pause' || (type === 'toggle' && playback.playing)) fallbackVideoJs('v.pause();');
     else if (type === 'seek') fallbackVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
+    else if (type === 'seek-to') fallbackVideoJs(`v.currentTime = ${Math.max(0, Number(cmd.seconds) || 0)};`);
     // volume/mute tratados abaixo (valem para embed e plano B)
   }
   switch (type) {
@@ -534,12 +690,34 @@ function handleCommand(cmd) {
     // Fim do vídeo avisado pela projeção: só avança se for do item que
     // está no ar (playSeq) e uma única vez — aviso repetido/atrasado
     // era o que consumia a fila inteira em cascata.
-    case 'ended': playbackLib.ended(playback, cmd.playSeq, listFor); return setPlayback({});
+    case 'ended': {
+      const endedGroup = currentGroup();
+      const endedItem = playback.item;
+      const advanced = playbackLib.ended(playback, cmd.playSeq, listFor);
+      if (advanced) {
+        // Terminou de verdade: a posição guardada deste item não vale
+        // mais (da próxima vez ele começa do início).
+        if (endedGroup && endedGroup.resume && endedGroup.positions && endedItem) {
+          delete endedGroup.positions[endedItem.id];
+          clearTimeout(positionSaveTimer);
+          positionSaveTimer = setTimeout(saveLibrary, 600);
+        }
+        applyStartAt();
+      }
+      return setPlayback({});
+    }
     case 'prev': return projectIndex(playback.tabId, playback.groupId, Math.max(0, playback.index - 1));
     case 'play': return setPlayback({ playing: true });
-    case 'pause': return setPlayback({ playing: false });
-    case 'toggle': return setPlayback({ playing: !playback.playing });
+    case 'pause': saveCurrentPosition(); return setPlayback({ playing: false });
+    case 'toggle': if (playback.playing) saveCurrentPosition(); return setPlayback({ playing: !playback.playing });
     case 'seek': send('seek', cmd.seconds || 0); return playback;
+    case 'seek-to': {
+      const target = Math.max(0, Number(cmd.seconds) || 0);
+      playback.position = target;
+      send('seek-to', target);
+      saveCurrentPosition();
+      return playback;
+    }
     case 'volume': return setVolume(cmd.value);
     case 'mute': return toggleMute();
     case 'black': return setPlayback({ mode: 'black', bible: null, screen: null, playing: false });
@@ -602,12 +780,13 @@ function sanitizeConfig(data) {
     }
     return items;
   };
-  const tabs = [];
-  for (const t of data.tabs.slice(0, 50)) {
-    if (!t || typeof t.name !== 'string') continue;
+  const cleanGroups = (raw, depth) => {
     const groups = [];
-    for (const g of (Array.isArray(t.groups) ? t.groups : []).slice(0, 200)) {
+    if (depth > 5) return groups;
+    for (const g of (Array.isArray(raw) ? raw : []).slice(0, 200)) {
       if (!g || typeof g.name !== 'string') continue;
+      // Álbum de pasta do PC não viaja (caminho local); nem posições.
+      if (g.kind === 'folder' || g.folderPath) continue;
       const items = cleanItems(g.items);
       groups.push({
         id: uid(), name: g.name.slice(0, 80) || 'Álbum',
@@ -615,9 +794,18 @@ function sanitizeConfig(data) {
           ? g.sourceUrl.slice(0, 500) : '',
         cover: typeof g.cover === 'string' && g.cover.startsWith('https://')
           ? g.cover : ((items.find((i) => i.thumbnail) || {}).thumbnail || ''),
+        resume: !!g.resume,
+        positions: {},
         items,
+        groups: cleanGroups(g.groups, depth + 1),
       });
     }
+    return groups;
+  };
+  const tabs = [];
+  for (const t of data.tabs.slice(0, 50)) {
+    if (!t || typeof t.name !== 'string') continue;
+    const groups = cleanGroups(t.groups, 0);
     const tab = { id: uid(), name: t.name.slice(0, 60) || 'Aba', items: cleanItems(t.items), groups };
     if (t.kind === 'bible') tab.kind = 'bible';
     tabs.push(tab);
@@ -653,6 +841,104 @@ function sanitizeConfig(data) {
   })));
 }
 
+// ---- Atualização automática (GitHub Releases) ----
+// Ao abrir (e no botão "Verificar atualizações"), confere a release mais
+// nova; se houver, avisa no operador, baixa o instalador com progresso e
+// roda o instalador por cima. Abas/dados ficam na pasta do usuário.
+let updateState = { state: 'idle', current: app.getVersion(), version: '', percent: 0, message: '' };
+let updateRelease = null;
+let updateFile = '';
+
+function sendUpdate() {
+  if (operatorWin && !operatorWin.isDestroyed()) {
+    operatorWin.webContents.send('update-status', updateState);
+  }
+  return updateState;
+}
+function setUpdate(patch) { updateState = { ...updateState, ...patch }; return sendUpdate(); }
+
+async function checkForUpdates(manual) {
+  if (updateState.state === 'downloading') return updateState;
+  setUpdate({ state: 'checking', percent: 0, message: 'Procurando atualização…' });
+  try {
+    const res = await fetch(updaterLib.LATEST_URL, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Adorador/' + app.getVersion() },
+    });
+    if (res.status === 404) {
+      return setUpdate({ state: 'none', message: 'Ainda não há versão lançada para atualizar.' });
+    }
+    if (!res.ok) throw new Error('GitHub respondeu ' + res.status);
+    const rel = updaterLib.newerRelease(app.getVersion(), await res.json());
+    if (!rel) {
+      updateRelease = null;
+      return setUpdate({ state: 'none', version: '', message: `Você já está na versão mais nova (v${app.getVersion()}).` });
+    }
+    updateRelease = rel;
+    return setUpdate({
+      state: 'available', version: rel.version,
+      message: `Tem versão nova: v${rel.version} (você está na v${app.getVersion()}).`,
+    });
+  } catch (e) {
+    return setUpdate({
+      state: 'error',
+      message: manual
+        ? 'Não consegui conferir agora (sem internet?). Tente de novo depois.'
+        : '',
+    });
+  }
+}
+
+async function downloadUpdate() {
+  if (!updateRelease || updateState.state === 'downloading') return updateState;
+  const dir = path.join(app.getPath('userData'), 'atualizacoes');
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, updateRelease.assetName.replace(/[\\/:*?"<>|]/g, '_'));
+  setUpdate({ state: 'downloading', percent: 0, message: `Baixando a v${updateRelease.version}…` });
+  try {
+    const res = await fetch(updateRelease.assetUrl, {
+      headers: { 'User-Agent': 'Adorador/' + app.getVersion() },
+    });
+    if (!res.ok || !res.body) throw new Error('download respondeu ' + res.status);
+    const total = Number(res.headers.get('content-length')) || updateRelease.assetSize || 0;
+    let received = 0;
+    const out = fs.createWriteStream(dest);
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (!out.write(Buffer.from(value))) {
+        await new Promise((r) => out.once('drain', r));
+      }
+      if (total) setUpdate({ percent: Math.min(99, Math.floor((received / total) * 100)) });
+    }
+    await new Promise((r) => out.end(r));
+    if (total && received < total) throw new Error('download incompleto');
+    updateFile = dest;
+    return setUpdate({
+      state: 'downloaded', percent: 100,
+      message: `v${updateRelease.version} baixada. Toque em "Instalar e reiniciar" — suas abas ficam salvas.`,
+    });
+  } catch (e) {
+    try { fs.unlinkSync(dest); } catch (_) { /* arquivo parcial */ }
+    return setUpdate({ state: 'error', message: 'O download falhou. Confira a internet e tente de novo.' });
+  }
+}
+
+function installUpdate() {
+  if (!updateFile || !fs.existsSync(updateFile)) {
+    return setUpdate({ state: 'error', message: 'Instalador não encontrado. Baixe de novo.' });
+  }
+  // Roda o instalador por cima e fecha o programa para ele poder trocar
+  // os arquivos. Sem assinatura digital, o Windows pode pedir
+  // "Mais informações → Executar assim mesmo".
+  const { spawn } = require('child_process');
+  const child = spawn(updateFile, [], { detached: true, stdio: 'ignore' });
+  child.unref();
+  setTimeout(() => app.quit(), 600);
+  return updateState;
+}
+
 app.whenReady().then(async () => {
   library = loadLibrary();
   if (library.settings && typeof library.settings.volume === 'number') {
@@ -667,8 +953,17 @@ app.whenReady().then(async () => {
     remoteInfo = await startRemoteServer({
       mediaDir: screensDir(),
       filesDir: filesDir(),
+      folderRoots,
+      serviceScreen,
       getState: () => {
+        refreshFolderGroups(); // pasta-fonte reflete no celular (throttle 15s)
         const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, kind: i.kind || '', thumbnail: i.thumbnail || '' }));
+        const slimGroups = (groups) => (groups || []).map((g) => ({
+          id: g.id, name: g.name, kind: g.kind || '',
+          cover: g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail || '',
+          items: slim(g.items),
+          groups: slimGroups(g.groups),
+        }));
         const tab = currentTab();
         return {
           playback,
@@ -680,11 +975,7 @@ app.whenReady().then(async () => {
           tab: tab && tab.kind !== 'bible' ? { id: tab.id, name: tab.name, items: slim(tab.items) } : null,
           tabs: library.tabs.filter((t) => t.kind !== 'bible').map((t) => ({
             id: t.id, name: t.name, items: slim(t.items),
-            groups: (t.groups || []).map((g) => ({
-              id: g.id, name: g.name,
-              cover: g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail || '',
-              items: slim(g.items),
-            })),
+            groups: slimGroups(t.groups),
           })),
         };
       },
@@ -700,6 +991,30 @@ app.whenReady().then(async () => {
     // estado atual (operador/celular podem ter mudado depois).
     const volume = playback.volume;
     const muted = playback.muted;
+    // A cópia do operador pode estar atrasada nas posições guardadas e
+    // na leitura das pastas-fonte (quem atualiza é o processo principal):
+    // preserva as daqui para não apagar "continuar de onde parei".
+    const mainGroups = new Map();
+    const collectMain = (groups) => {
+      for (const g of groups || []) { mainGroups.set(g.id, g); collectMain(g.groups); }
+    };
+    for (const t of (library && library.tabs) || []) collectMain(t.groups);
+    const applyMain = (groups) => {
+      for (const g of groups || []) {
+        const main = mainGroups.get(g.id);
+        if (main) {
+          if (main.positions && Object.keys(main.positions).length) {
+            g.positions = { ...(g.positions || {}), ...main.positions };
+          }
+          if (g.kind === 'folder' && main.kind === 'folder') {
+            g.items = main.items;
+            g.groups = main.groups;
+          }
+        }
+        applyMain(g.groups);
+      }
+    };
+    for (const t of (next && next.tabs) || []) applyMain(t.groups);
     library = ensureServices(ensureScreens(ensureBibleTab(next)));
     library.settings = { ...(library.settings || {}), volume, muted };
     saveLibrary(); send('library', library);
@@ -762,14 +1077,22 @@ app.whenReady().then(async () => {
     // Arquivo local do PC não viaja na configuração (é arquivo deste
     // computador); conta quantos ficaram de fora para avisar quem exporta.
     let localFiles = 0;
+    let folderAlbums = 0;
     const stripLocal = (items) => (items || []).filter((i) => {
       if (i && i.type === 'file') { localFiles++; return false; }
       return true;
     });
+    // Álbum de pasta do PC também não viaja: é uma pasta deste computador.
+    const stripGroups = (groups) => (groups || [])
+      .filter((g) => {
+        if (g.kind === 'folder' || g.folderPath) { folderAlbums++; return false; }
+        return true;
+      })
+      .map((g) => ({ ...g, positions: {}, items: stripLocal(g.items), groups: stripGroups(g.groups) }));
     const tabs = library.tabs.map((t) => ({
       ...t,
       items: stripLocal(t.items),
-      groups: (t.groups || []).map((g) => ({ ...g, items: stripLocal(g.items) })),
+      groups: stripGroups(t.groups),
     }));
     const data = {
       app: 'adorador', kind: 'config', version: 3,
@@ -782,7 +1105,7 @@ app.whenReady().then(async () => {
       screens: (library.screens || []).map((s) => ({ ...s, media: null })),
     };
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
-    return { filePath, localFiles };
+    return { filePath, localFiles, folderAlbums };
   });
   ipcMain.handle('config:import', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
@@ -840,7 +1163,28 @@ app.whenReady().then(async () => {
       };
     });
   });
+  // Pasta do PC como fonte: vira álbum (subpastas = sub-álbuns) sem
+  // copiar arquivo nenhum. Atualizar relê a pasta e reflete o disco.
+  ipcMain.handle('folder:pick', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
+      title: 'Escolher a pasta de músicas/filmes deste computador',
+      properties: ['openDirectory'],
+    });
+    if (canceled || !filePaths.length) return null;
+    return folderLib.scanFolder(filePaths[0]);
+  });
+  ipcMain.handle('folder:rescan', (_e, group) => {
+    if (!group || !group.folderPath) return null;
+    return folderLib.refreshFolderGroup(group, folderLib.scanFolder(group.folderPath));
+  });
   ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
+  ipcMain.handle('update:status', () => updateState);
+  ipcMain.handle('update:check', () => checkForUpdates(true));
+  ipcMain.handle('update:download', () => downloadUpdate());
+  ipcMain.handle('update:install', () => installUpdate());
+  // Conferência automática ao abrir (só no programa instalado; sem
+  // internet, fica quieto e o botão manual continua disponível).
+  if (app.isPackaged) setTimeout(() => checkForUpdates(false), 5000);
 
   app.on('activate', () => { if (!operatorWin) createOperator(); });
 });

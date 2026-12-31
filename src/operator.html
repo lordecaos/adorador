@@ -110,6 +110,7 @@
         <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
         <button id="importVideo">Adicionar vídeo</button>
         <button id="addLocalFile">📁 Arquivo deste PC (música/filme)</button>
+        <button id="addFolder">🗂️ Pasta deste PC como álbum</button>
         <button id="addText">Adicionar versículo/aviso</button>
         <button id="newGroup">+ Novo álbum</button>
       </div>
@@ -152,6 +153,10 @@
       <button data-seek="10">10s ⏩</button>
       <button data-cmd="welcome">Boas-vindas</button>
       <button data-cmd="black">⬛ Tela preta</button>
+    </div>
+    <div id="progressBox" class="hidden">
+      <p class="muted" style="margin-bottom:4px">Posição <span id="progressTime"></span></p>
+      <div class="volrow"><input id="progress" type="range" min="0" max="100" value="0"></div>
     </div>
     <p class="muted" style="margin-bottom:4px">Volume</p>
     <div class="volrow">
@@ -228,6 +233,18 @@
       (listas tipo Brave/uBlock)</label><br>
       Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
       Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
+    <hr>
+    <h3>🔄 Atualizações</h3>
+    <p class="muted" id="updateStatus">Conferindo a versão…</p>
+    <div class="row">
+      <button id="updateCheck">Verificar atualizações</button>
+      <button id="updateDownload" class="primary hidden">⬇ Baixar atualização</button>
+      <button id="updateInstall" class="primary hidden">Instalar e reiniciar</button>
+    </div>
+    <p class="muted">Ao abrir, o programa confere sozinho se saiu versão nova.
+      A atualização instala por cima e suas abas ficam salvas. Como o programa
+      ainda não tem assinatura digital paga, o Windows pode pedir
+      <b>Mais informações → Executar assim mesmo</b>.</p>
     <hr>
     <h3>📱 Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>

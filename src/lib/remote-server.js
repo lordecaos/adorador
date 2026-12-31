@@ -55,6 +55,12 @@ const MEDIA_TYPES = {
  *   (imagem/vídeo escolhidos pelo usuário), servida em /media/<arquivo>
  * @param {string} [hooks.filesDir]  pasta dos arquivos locais do PC
  *   (música/filme adicionados a uma aba), servida em /arquivos/<arquivo>
+ * @param {() => string[]} [hooks.folderRoots]  pastas escolhidas como
+ *   fonte; arquivos delas são servidos em /pasta/<caminho codificado>,
+ *   mas SÓ se estiverem dentro de uma dessas pastas (nada de ler o PC
+ *   inteiro pela rede).
+ * @param {() => Promise<Buffer|null>} [hooks.serviceScreen]  foto atual
+ *   da janela do serviço de streaming (espelho no celular).
  */
 function startRemoteServer(hooks, port = 4780) {
   const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
@@ -75,11 +81,9 @@ function startRemoteServer(hooks, port = 4780) {
     // pasta do programa. Só nome de arquivo simples, sem sair da pasta.
     // Com suporte a Range: filme grande não carrega inteiro na memória e
     // dá para avançar/voltar na projeção.
-    const serveLocal = (dir, prefix) => {
-      const name = decodeURIComponent(url.pathname.slice(prefix.length));
-      const type = MEDIA_TYPES[path.extname(name).toLowerCase()];
-      if (!type || name !== path.basename(name)) return send(404, 'text/plain', 'não encontrado');
-      const file = path.join(dir, name);
+    const serveFile = (file) => {
+      const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
+      if (!type) return send(404, 'text/plain', 'não encontrado');
       let stat;
       try { stat = fs.statSync(file); } catch { return send(404, 'text/plain', 'não encontrado'); }
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -103,8 +107,35 @@ function startRemoteServer(hooks, port = 4780) {
       });
       return fs.createReadStream(file).pipe(res);
     };
+    const serveLocal = (dir, prefix) => {
+      const name = decodeURIComponent(url.pathname.slice(prefix.length));
+      if (name !== path.basename(name)) return send(404, 'text/plain', 'não encontrado');
+      return serveFile(path.join(dir, name));
+    };
     if (url.pathname.startsWith('/media/') && hooks.mediaDir) return serveLocal(hooks.mediaDir, '/media/');
     if (url.pathname.startsWith('/arquivos/') && hooks.filesDir) return serveLocal(hooks.filesDir, '/arquivos/');
+    // Arquivo de uma pasta-fonte: o caminho vai codificado na URL, mas só
+    // é servido se estiver dentro de uma pasta que o usuário escolheu.
+    if (url.pathname.startsWith('/pasta/') && hooks.folderRoots) {
+      let file = '';
+      try { file = Buffer.from(url.pathname.slice('/pasta/'.length), 'base64url').toString('utf8'); } catch { /* inválido */ }
+      const roots = hooks.folderRoots() || [];
+      const inside = roots.some((root) => {
+        const rel = path.relative(path.resolve(root), path.resolve(file));
+        return rel && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+      });
+      if (!file || !inside) return send(404, 'text/plain', 'não encontrado');
+      return serveFile(file);
+    }
+    // Espelho da tela do serviço de streaming para o celular escolher o
+    // filme tocando na foto (as setas só rolavam a página do Prime).
+    if (url.pathname === '/api/service-screen' && hooks.serviceScreen) {
+      return hooks.serviceScreen().then((buf) => {
+        if (!buf) return send(404, 'text/plain', 'sem serviço aberto');
+        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' });
+        res.end(buf);
+      }).catch(() => send(500, 'text/plain', 'erro ao capturar a tela'));
+    }
     if (files[url.pathname]) {
       try { return send(200, files[url.pathname][1], read(files[url.pathname][0])); }
       catch (e) { return send(500, 'text/plain; charset=utf-8', 'erro ao ler arquivo: ' + e.message); }

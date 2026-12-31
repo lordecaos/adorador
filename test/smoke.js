@@ -6,6 +6,7 @@ const groups = require('../src/lib/groups');
 const bible = require('../src/lib/bible');
 const playbackLib = require('../src/lib/playback');
 const sortLib = require('../src/lib/sort');
+const folderLib = require('../src/lib/folder');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -143,6 +144,46 @@ assert.strictEqual(
   assert.strictEqual(st.queue.length, 4, 'ninguém some ao reordenar');
 }
 
+// Pasta do PC como fonte: subpastas viram sub-álbuns, ids estáveis,
+// atualizar reflete o disco preservando nome/resume/posições.
+{
+  const fsx = require('fs');
+  const osx = require('os');
+  const pathx = require('path');
+  const root = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'adorador-filmes-'));
+  fsx.mkdirSync(pathx.join(root, 'Avatar'));
+  fsx.mkdirSync(pathx.join(root, 'Vazia'));
+  fsx.writeFileSync(pathx.join(root, 'Avatar', 'avatar.mp4'), 'x');
+  fsx.writeFileSync(pathx.join(root, 'musica.mp3'), 'x');
+  fsx.writeFileSync(pathx.join(root, 'leiame.txt'), 'x');
+  const scanned = folderLib.scanFolder(root);
+  assert.strictEqual(scanned.kind, 'folder');
+  assert.strictEqual(scanned.items.length, 1, 'só mídia entra (txt fora)');
+  assert.strictEqual(scanned.items[0].kind, 'audio');
+  assert.strictEqual(scanned.groups.length, 1, 'subpasta com mídia vira sub-álbum; vazia não');
+  assert.strictEqual(scanned.groups[0].name, 'Avatar');
+  assert.strictEqual(folderLib.countItems(scanned), 2);
+  assert.strictEqual(folderLib.findGroup([scanned], scanned.groups[0].id).name, 'Avatar',
+    'acha sub-álbum em qualquer nível');
+  // Usuário renomeou, ligou resume e parou o filme na metade.
+  scanned.name = 'Meus Filmes';
+  scanned.groups[0].resume = true;
+  const filmId = scanned.groups[0].items[0].id;
+  scanned.groups[0].positions = { [filmId]: { t: 1800, d: 3600 } };
+  // Disco muda: filme novo entra, música sai.
+  fsx.writeFileSync(pathx.join(root, 'Avatar', 'avatar2.mp4'), 'x');
+  fsx.unlinkSync(pathx.join(root, 'musica.mp3'));
+  const fresh = folderLib.refreshFolderGroup(scanned, folderLib.scanFolder(root));
+  assert.strictEqual(fresh.name, 'Meus Filmes', 'atualizar preserva o nome do usuário');
+  assert.strictEqual(fresh.items.length, 0, 'arquivo apagado some da lista');
+  assert.strictEqual(fresh.groups[0].items.length, 2, 'arquivo novo aparece');
+  assert.strictEqual(fresh.groups[0].resume, true, 'resume preservado');
+  assert.strictEqual(fresh.groups[0].positions[filmId].t, 1800,
+    'posição guardada sobrevive (id estável pelo caminho)');
+  assert.strictEqual(fresh.groups[0].items.find((i) => i.title === 'avatar').id, filmId,
+    'mesmo arquivo, mesmo id entre leituras');
+}
+
 assert.strictEqual(yt.playlistIdFromUrl('https://www.youtube.com/playlist?list=PLabc123456789'), 'PLabc123456789');
 assert.strictEqual(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 assert.strictEqual(yt.videoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx'), 'dQw4w9WgXcQ');
@@ -158,9 +199,13 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   const path0 = require('path');
   const mediaDir = fs0.mkdtempSync(path0.join(os0.tmpdir(), 'adorador-telas-'));
   fs0.writeFileSync(path0.join(mediaDir, 'fundo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs0.mkdirSync(path0.join(mediaDir, 'pasta-filmes'), { recursive: true });
+  fs0.writeFileSync(path0.join(mediaDir, 'pasta-filmes', 'avatar.mp4'), Buffer.alloc(500, 3));
   const { server, url } = await startRemoteServer({
     mediaDir,
     filesDir: path0.join(mediaDir, 'arquivos'),
+    folderRoots: () => [path0.join(mediaDir, 'pasta-filmes')],
+    serviceScreen: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
     getState: () => ({ playback: { mode: 'welcome' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
     onCommand: (cmd) => { lastCommand = cmd; },
   }, 0);
@@ -190,6 +235,16 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   const localRange = await fetch(base + '/arquivos/filme.mp4', { headers: { range: 'bytes=100-199' } });
   assert.strictEqual(localRange.status, 206, 'arquivo local aceita Range (avançar no filme)');
   assert.strictEqual((await localRange.arrayBuffer()).byteLength, 100, 'Range devolve só o trecho pedido');
+  const folderFile = await fetch(base + '/pasta/' +
+    Buffer.from(path0.join(mediaDir, 'pasta-filmes', 'avatar.mp4')).toString('base64url'),
+    { headers: { range: 'bytes=0-99' } });
+  assert.strictEqual(folderFile.status, 206, 'arquivo da pasta-fonte servido com Range');
+  const outsideFolder = await fetch(base + '/pasta/' +
+    Buffer.from(path0.join(mediaDir, 'fundo.png')).toString('base64url'));
+  assert.strictEqual(outsideFolder.status, 404, 'fora da pasta escolhida não serve (não lê o PC inteiro)');
+  const mirror = await fetch(base + '/api/service-screen');
+  assert.ok(mirror.ok && (mirror.headers.get('content-type') || '').includes('image/jpeg'),
+    'espelho da tela do serviço responde foto');
   const traversal = await fetch(base + '/media/..%2Fmain.js');
   assert.strictEqual(traversal.status, 404, 'mídia não sai da pasta das telas');
   const sortJs = await (await fetch(base + '/lib/sort.js')).text();
@@ -275,6 +330,57 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
     'organização por data no celular e no PC');
   assert.ok(mainJs.includes("case 'queue-move'") && mainJs.includes("'sort-mode'"),
     'comandos de reordenar fila e organização no processo principal');
+  // v0.8.0: pasta-fonte, serviço pausa o atual, espelho com toque,
+  // HBO Max, barra de progresso e continuar de onde parei.
+  assert.ok(mainJs.includes('folder:pick') && mainJs.includes('folder:rescan'),
+    'escolher/atualizar pasta do PC como álbum');
+  assert.ok(mainJs.includes('refreshFolderGroups'), 'pasta-fonte relida para o celular');
+  assert.ok(operatorJs.includes('addFolder') && operatorHtml.includes('addFolder'),
+    'botão de pasta como álbum no operador');
+  assert.ok(operatorJs.includes('refreshTabFolders'), 'atualiza a pasta ao abrir a aba');
+  assert.ok(mainJs.includes('saveCurrentPosition();\n  if (projectionFallback)'),
+    'abrir serviço pausa o que estava tocando atrás');
+  assert.ok(projJs.includes("p.mode === 'service'") && projJs.includes('localVideo'),
+    'projeção pausa arquivo local quando o serviço abre');
+  assert.ok(mainJs.includes('serviceScreen') && mainJs.includes('serviceTap') && mainJs.includes('serviceScroll'),
+    'espelho do serviço com toque e rolagem no processo principal');
+  assert.ok(remote.includes('service-tap') && remote.includes('service-scroll') && remoteHtml.includes('serviceMirror'),
+    'celular toca/rola no espelho da TV');
+  assert.ok(operatorJs.includes('HBO Max') && operatorJs.includes('play.max.com'),
+    'HBO Max nas opções prontas de serviço');
+  assert.ok(remoteHtml.includes('id="progress"') && operatorHtml.includes('id="progress"'),
+    'barra de progresso no celular e no operador');
+  assert.ok(mainJs.includes("type === 'progress'") && mainJs.includes("case 'seek-to'"),
+    'posição/duração e ir ao ponto no processo principal');
+  assert.ok(projJs.includes('reportProgress') && projJs.includes('onSeekTo'),
+    'projeção avisa posição e aceita ir ao ponto');
+  assert.ok(mainJs.includes('resumeStartAt') && operatorJs.includes('Continuar de onde parei'),
+    'continuar de onde parei por álbum');
+  assert.ok(projJs.includes('startAt'), 'projeção retoma do ponto guardado');
+  assert.ok(mainJs.includes('folderAlbums'), 'exportar avisa que álbum de pasta não viaja');
+  // v0.8.0: atualização automática pela release do GitHub.
+  const updater = require('../src/lib/updater');
+  assert.ok(updater.compareVersions('0.8.0', '0.7.9') > 0, 'updater: 0.8.0 > 0.7.9');
+  assert.ok(updater.compareVersions('v0.8.0', '0.8.0') === 0, 'updater: v0.8.0 = 0.8.0');
+  const fakeRelease = {
+    tag_name: 'v0.9.0', name: 'v0.9.0', draft: false, prerelease: false,
+    assets: [
+      { name: 'latest.yml', browser_download_url: 'https://example.com/latest.yml', size: 10 },
+      { name: 'Adorador Setup 0.9.0.exe', browser_download_url: 'https://example.com/setup.exe', size: 123 },
+    ],
+  };
+  assert.strictEqual(updater.newerRelease('0.8.0', fakeRelease).assetName,
+    'Adorador Setup 0.9.0.exe', 'updater escolhe o instalador .exe da release');
+  assert.strictEqual(updater.newerRelease('0.9.0', fakeRelease), null,
+    'updater não oferece a mesma versão');
+  assert.strictEqual(updater.newerRelease('0.8.0', { ...fakeRelease, prerelease: true }), null,
+    'updater ignora pré-lançamento');
+  assert.ok(mainJs.includes('checkForUpdates') && mainJs.includes('update:download')
+    && mainJs.includes('update:install'), 'updater no processo principal');
+  assert.ok(operatorHtml.includes('updateCheck') && operatorHtml.includes('Executar assim mesmo'),
+    'painel de atualizações com aviso honesto do Windows');
+  assert.ok(operatorJs.includes('renderUpdateStatus') && operatorJs.includes('checkUpdates'),
+    'operador mostra/baixa/instala atualização');
   server.close();
   console.log('smoke ok — url LAN seria', url);
 })().catch((e) => { console.error(e); process.exit(1); });

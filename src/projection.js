@@ -23,6 +23,22 @@ let fallbackSentFor = null;
 let desiredVolume = 100;   // volume definido no operador/celular
 let desiredMuted = false;
 let endedSentForSeq = -1;  // já avisamos o fim deste item (uma vez só)
+let lastProgressAt = 0;
+let startAtAppliedForSeq = -1;
+
+// Avisa posição/duração para a barra de progresso do celular/operador
+// e para "continuar de onde parei" (no máximo a cada 2s).
+function reportProgress(position, duration) {
+  const now = Date.now();
+  if (now - lastProgressAt < 2000) return;
+  lastProgressAt = now;
+  if (window.adorador && current.mode === 'item') {
+    window.adorador.command({
+      type: 'progress', playSeq: current.playSeq,
+      position: position || 0, duration: duration || 0,
+    }).catch(() => {});
+  }
+}
 
 const $ = (s) => document.querySelector(s);
 const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen', '#localScreen'];
@@ -48,11 +64,21 @@ function applyLocalItem(p) {
   $('#localAudio').classList.toggle('hidden', !isAudio);
   video.style.visibility = isAudio ? 'hidden' : 'visible';
   $('#localTitle').textContent = p.item.title || '';
-  const key = p.item.file || p.item.url || '';
-  if (key !== localFileKey) {
+  const key = p.item.path || p.item.file || p.item.url || '';
+  if (key !== localFileKey || startAtAppliedForSeq !== p.playSeq) {
+    const sameFile = key === localFileKey;
     localFileKey = key;
-    video.src = p.item.url || '';
+    if (!sameFile) video.src = p.item.url || '';
+    // Retomar de onde parou (álbum com o interruptor ligado).
+    if (p.startAt > 0 && startAtAppliedForSeq !== p.playSeq) {
+      startAtAppliedForSeq = p.playSeq;
+      const jump = () => { try { video.currentTime = p.startAt; } catch { /* ainda carregando */ } };
+      if (video.readyState >= 1) jump();
+      else video.addEventListener('loadedmetadata', jump, { once: true });
+    }
     video.onended = () => reportEnded();
+    video.ontimeupdate = () => reportProgress(video.currentTime, video.duration || 0);
+    video.onloadedmetadata = () => reportProgress(video.currentTime, video.duration || 0);
     video.onerror = () => {
       $('#textTitle').textContent = 'Não consegui tocar este arquivo';
       $('#textBody').textContent = 'O formato pode não ser aceito pelo programa (MP4/WebM e MP3/WAV funcionam melhor).';
@@ -202,6 +228,10 @@ window.addEventListener('message', (event) => {
   if (!data || !frame || event.source !== frame.contentWindow) return;
   if (data.event === 'onReady') {
     applyVolume();
+    if (current.startAt > 0 && startAtAppliedForSeq !== current.playSeq) {
+      startAtAppliedForSeq = current.playSeq;
+      postToPlayer('seekTo', [current.startAt, true]);
+    }
     if (current.playing) postToPlayer('playVideo');
   } else if (data.event === 'onStateChange') {
     onPlayerState(data.info);
@@ -209,6 +239,7 @@ window.addEventListener('message', (event) => {
     showError(data.info, currentVideoId);
   } else if (data.event === 'infoDelivery' && data.info) {
     if (typeof data.info.currentTime === 'number') currentTime = data.info.currentTime;
+    reportProgress(currentTime, data.info.duration || 0);
     if (typeof data.info.playerState === 'number' && data.info.playerState !== playerState) {
       onPlayerState(data.info.playerState);
     }
@@ -229,8 +260,12 @@ function apply(p) {
     clearWatchdog(); show('#black'); postToPlayer('pauseVideo'); return;
   }
   if (p.mode === 'service') {
-    // O serviço está numa janela própria por cima; aqui só pausa.
-    clearWatchdog(); postToPlayer('pauseVideo'); return;
+    // O serviço está numa janela própria por cima; aqui pausa TUDO
+    // (YouTube, arquivo local e fundo de tela) para não tocar atrás.
+    clearWatchdog(); postToPlayer('pauseVideo');
+    const lv = $('#localVideo'); if (lv && !lv.paused) lv.pause();
+    const wv = $('#welcomeVideo'); if (wv && !wv.paused) wv.pause();
+    return;
   }
   if (p.mode === 'bible' && p.bible) {
     clearWatchdog();
@@ -338,6 +373,15 @@ if (window.adorador) {
       return;
     }
     postToPlayer('seekTo', [Math.max(0, currentTime + seconds), true]);
+  });
+  window.adorador.onSeekTo((seconds) => {
+    // Barra de progresso do celular/operador: ir direto ao ponto.
+    if (current.item && current.item.type === 'file') {
+      $('#localVideo').currentTime = Math.max(0, seconds);
+      return;
+    }
+    currentTime = Math.max(0, seconds);
+    postToPlayer('seekTo', [currentTime, true]);
   });
   window.adorador.onVolume((payload) => {
     if (typeof payload === 'number') syncVolume({ volume: payload });

@@ -55,10 +55,16 @@
   <button data-cmd="mute" id="muteBtn">🔊 Som</button>
 </div>
 <div class="volrow"><span>🔈 Volume</span><input id="volume" type="range" min="0" max="100" value="100"><span id="volumeVal">100</span></div>
+<div id="progressBox" class="hidden">
+  <div class="volrow"><span>⏱️</span><input id="progress" type="range" min="0" max="100" value="0"><span id="progressTime"></span></div>
+</div>
 <button id="queueToggle">⏭ Fila ▸</button>
 <div id="queueBox" class="hidden"></div>
 <div id="serviceBox" class="hidden">
   <h2 style="font-size:18px">📺 Controle do serviço</h2>
+  <p class="muted" style="margin:4px 0">Toque na foto da TV para clicar onde quer (escolher o filme); arraste para rolar a página.</p>
+  <img id="serviceMirror" alt="Tela da TV" style="width:100%;border-radius:12px;background:#000;touch-action:none;display:block">
+  <p class="muted" id="mirrorNote" style="font-size:13px">A foto atualiza sozinha. Vídeo protegido de alguns serviços pode aparecer preto na foto, mas o catálogo dá para escolher.</p>
   <div class="dpad">
     <span class="empty"></span><button data-key="up">⬆️</button><span class="empty"></span>
     <button data-key="left">⬅️</button><button data-key="enter" class="primary">OK</button><button data-key="right">➡️</button>

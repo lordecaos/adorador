@@ -62,13 +62,35 @@ function filterEntries(entries, q) {
     e.item.title.toLowerCase().includes(q) || (e.origin || '').toLowerCase().includes(q));
 }
 
+function findGroupIn(groups, groupId) {
+  for (const g of groups || []) {
+    if (g.id === groupId) return g;
+    const found = findGroupIn(g.groups, groupId);
+    if (found) return found;
+  }
+  return null;
+}
+function groupTrail(groups, groupId, trail = []) {
+  for (const g of groups || []) {
+    if (g.id === groupId) return [...trail, g];
+    const found = groupTrail(g.groups, groupId, [...trail, g]);
+    if (found) return found;
+  }
+  return null;
+}
+const groupCount = (g) => (g.items || []).length + (g.groups || []).reduce((n, sub) => n + groupCount(sub), 0);
 function tabEntries(tab) {
   const out = tab.items.map((item, index) => ({ item, index, tabId: tab.id, groupId: null, origin: tab.name }));
-  for (const g of tab.groups || []) {
-    g.items.forEach((item, index) => out.push({
-      item, index, tabId: tab.id, groupId: g.id, origin: `${tab.name} › ${g.name}`,
-    }));
-  }
+  const walk = (groups, origin) => {
+    for (const g of groups || []) {
+      const here = `${origin} › ${g.name}`;
+      g.items.forEach((item, index) => out.push({
+        item, index, tabId: tab.id, groupId: g.id, origin: here,
+      }));
+      walk(g.groups, here);
+    }
+  };
+  walk(tab.groups, tab.name);
   return out;
 }
 
@@ -114,6 +136,17 @@ function render() {
     p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name :
     p.mode === 'service' && p.service ? '📺 ' + p.service.name + ' na TV' : 'Tela de boas-vindas';
   document.querySelector('#serviceBox').classList.toggle('hidden', p.mode !== 'service');
+  // Barra de progresso: posição/duração e arrastar para ir ao ponto.
+  const progressBox = document.querySelector('#progressBox');
+  const showProgress = p.mode === 'item' && (p.duration || 0) > 0;
+  progressBox.classList.toggle('hidden', !showProgress);
+  if (showProgress) {
+    const bar = document.querySelector('#progress');
+    bar.max = Math.floor(p.duration);
+    if (document.activeElement !== bar && !progressDragging) bar.value = Math.floor(p.position || 0);
+    document.querySelector('#progressTime').textContent =
+      fmtTime(p.position) + ' / ' + fmtTime(p.duration);
+  }
   const serviceChips = document.querySelector('#serviceChips');
   serviceChips.innerHTML = '';
   for (const service of s.services || []) {
@@ -142,7 +175,8 @@ function render() {
     navGroupId = null;
   }
   const tab = tabs.find((t) => t.id === navTabId) || tabs[0];
-  const group = tab && (tab.groups || []).find((g) => g.id === navGroupId);
+  const group = tab ? findGroupIn(tab.groups, navGroupId) : null;
+  const trail = group ? (groupTrail(tab.groups, group.id) || [group]) : [];
   if (navGroupId && !group) navGroupId = null;
 
   const chips = document.querySelector('#tabs');
@@ -158,7 +192,7 @@ function render() {
   const q = document.querySelector('#search').value.trim().toLowerCase();
   document.querySelector('#tabName').textContent = q
     ? '🔎 Resultados em todas as abas'
-    : group ? `${tab.name} › ${group.name}` : (tab ? 'Aba: ' + tab.name : '');
+    : group ? `${tab.name} › ${trail.map((g) => g.name).join(' › ')}` : (tab ? 'Aba: ' + tab.name : '');
 
   const box = document.querySelector('#content');
   box.innerHTML = '';
@@ -194,32 +228,40 @@ function render() {
     }
   };
 
+  const addGroupCards = (groups) => {
+    if (!(groups || []).length) return;
+    const grid = document.createElement('div');
+    grid.className = 'groups';
+    for (const g of groups) {
+      const card = document.createElement('button');
+      card.className = 'group';
+      card.innerHTML = `${g.cover ? `<img src="${g.cover}" alt="">` : `<div class="cover">${g.kind === 'folder' ? '🗂️' : '💿'}</div>`}
+        <b></b><small>${groupCount(g)} item(ns)${(g.groups || []).length ? ` · ${g.groups.length} sub-álbum(ns)` : ''}</small>`;
+      card.querySelector('b').textContent = g.name;
+      card.onclick = () => { navGroupId = g.id; render(); };
+      grid.appendChild(card);
+    }
+    box.appendChild(grid);
+  };
+
   if (q) {
     addItems(/^\d+$/.test(q) ? filterEntries(tabs.flatMap(tabEntries), q) : sortedEntries(filterEntries(tabs.flatMap(tabEntries), q)), true);
   } else if (group) {
     const back = document.createElement('button');
     back.className = 'item';
-    back.textContent = '⬅ Voltar para ' + tab.name;
-    back.onclick = () => { navGroupId = null; render(); };
+    back.textContent = '⬅ Voltar para ' + (trail.length > 1 ? trail[trail.length - 2].name : tab.name);
+    back.onclick = () => {
+      navGroupId = trail.length > 1 ? trail[trail.length - 2].id : null;
+      render();
+    };
     box.appendChild(back);
+    addGroupCards(group.groups);
     addItems(sortedEntries(group.items.map((item, index) => ({
-      item, index, tabId: tab.id, groupId: group.id, origin: `${tab.name} › ${group.name}`,
+      item, index, tabId: tab.id, groupId: group.id,
+      origin: `${tab.name} › ${trail.map((g) => g.name).join(' › ')}`,
     }))), false);
   } else if (tab) {
-    if ((tab.groups || []).length) {
-      const grid = document.createElement('div');
-      grid.className = 'groups';
-      for (const g of tab.groups) {
-        const card = document.createElement('button');
-        card.className = 'group';
-        card.innerHTML = `${g.cover ? `<img src="${g.cover}" alt="">` : '<div class="cover">💿</div>'}
-          <b></b><small>${g.items.length} item(ns)</small>`;
-        card.querySelector('b').textContent = g.name;
-        card.onclick = () => { navGroupId = g.id; render(); };
-        grid.appendChild(card);
-      }
-      box.appendChild(grid);
-    }
+    addGroupCards(tab.groups);
     addItems(sortedEntries(tab.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: null, origin: tab.name,
     }))), false);
@@ -248,6 +290,62 @@ document.querySelector('#serviceClose').onclick = () => send({ type: 'service-cl
 document.querySelector('#volume').addEventListener('input', (e) => {
   document.querySelector('#volumeVal').textContent = e.target.value;
   send({ type: 'volume', value: Number(e.target.value) });
+});
+const fmtTime = (sec) => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+let progressDragging = false;
+const progressBar = document.querySelector('#progress');
+progressBar.addEventListener('pointerdown', () => { progressDragging = true; });
+progressBar.addEventListener('change', (e) => {
+  progressDragging = false;
+  send({ type: 'seek-to', seconds: Number(e.target.value) });
+});
+
+// Espelho da tela do serviço: foto atualizando sozinha; toque clica na
+// TV na mesma proporção, arrastar rola a página (era o que faltava para
+// escolher o filme no Prime sem levantar do sofá).
+const mirror = document.querySelector('#serviceMirror');
+let mirrorTimer = null;
+function refreshMirror() {
+  const p = (lastState && lastState.playback) || {};
+  if (p.mode !== 'service') return;
+  mirror.src = '/api/service-screen?t=' + Date.now();
+}
+setInterval(refreshMirror, 1500);
+let touchStart = null;
+let lastTouchY = null;
+let scrollSentAt = 0;
+mirror.addEventListener('pointerdown', (e) => {
+  touchStart = { x: e.clientX, y: e.clientY };
+  lastTouchY = e.clientY;
+});
+mirror.addEventListener('pointermove', (e) => {
+  if (!touchStart) return;
+  const dy = lastTouchY - e.clientY;
+  lastTouchY = e.clientY;
+  const now = Date.now();
+  if (Math.abs(dy) > 4 && now - scrollSentAt > 120) {
+    scrollSentAt = now;
+    send({ type: 'service-scroll', deltaY: -dy * 3 });
+  }
+});
+mirror.addEventListener('pointerup', (e) => {
+  if (!touchStart) return;
+  const moved = Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y);
+  touchStart = null;
+  if (moved > 12) return; // foi rolagem, não toque
+  const r = mirror.getBoundingClientRect();
+  send({
+    type: 'service-tap',
+    x: (e.clientX - r.left) / r.width,
+    y: (e.clientY - r.top) / r.height,
+  });
+  setTimeout(refreshMirror, 700);
 });
 refresh();
 setInterval(refresh, 3000);

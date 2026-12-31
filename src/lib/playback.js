@@ -20,6 +20,7 @@ function createState() {
     mode: 'welcome', item: null, next: null, tabId: null, groupId: null,
     index: -1, playing: false, volume: 100, muted: false, queue: [],
     bible: null, screen: null, service: null, playSeq: 0, endedSeq: -1,
+    position: 0, duration: 0, startAt: 0, // barra de progresso / retomar
   };
 }
 
@@ -46,6 +47,9 @@ function project(state, ref, listFor) {
   state.index = ref.index;
   state.item = item;
   state.playing = true;
+  state.position = 0;
+  state.duration = 0;
+  state.startAt = 0; // quem chama preenche se o álbum retoma de onde parou
   state.playSeq += 1; // novo item no ar: avisos de fim antigos não valem
   refreshNext(state, listFor);
   return true;

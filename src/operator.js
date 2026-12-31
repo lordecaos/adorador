@@ -10,12 +10,27 @@ let playback = { mode: 'welcome', item: null, tabId: null, groupId: null, index:
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const activeTab = () => library.tabs.find((t) => t.id === activeTabId) || library.tabs[0];
-const activeGroup = () => {
-  const tab = activeTab();
-  return (tab.groups || []).find((g) => g.id === activeGroupId) || null;
-};
+// Álbum em qualquer nível (sub-álbum de pasta-fonte inclusive).
+function findGroupIn(groups, groupId) {
+  for (const g of groups || []) {
+    if (g.id === groupId) return g;
+    const found = findGroupIn(g.groups, groupId);
+    if (found) return found;
+  }
+  return null;
+}
+function groupTrail(groups, groupId, trail = []) {
+  for (const g of groups || []) {
+    if (g.id === groupId) return [...trail, g];
+    const found = groupTrail(g.groups, groupId, [...trail, g]);
+    if (found) return found;
+  }
+  return null;
+}
+const activeGroup = () => findGroupIn(activeTab().groups, activeGroupId);
 const status = (msg) => { $('#status').textContent = msg; };
-const tabCount = (tab) => tab.items.length + (tab.groups || []).reduce((n, g) => n + g.items.length, 0);
+const groupCount = (g) => (g.items || []).length + (g.groups || []).reduce((n, sub) => n + groupCount(sub), 0);
+const tabCount = (tab) => tab.items.length + (tab.groups || []).reduce((n, g) => n + groupCount(g), 0);
 
 async function save() { library = await window.adorador.saveLibrary(library); }
 
@@ -147,11 +162,16 @@ function tabEntries(tab) {
   const out = tab.items.map((item, index) => ({
     item, index, tabId: tab.id, groupId: null, origin: tab.name, list: tab.items,
   }));
-  for (const g of tab.groups || []) {
-    g.items.forEach((item, index) => out.push({
-      item, index, tabId: tab.id, groupId: g.id, origin: `${tab.name} › ${g.name}`, list: g.items,
-    }));
-  }
+  const walk = (groups, origin) => {
+    for (const g of groups || []) {
+      const here = `${origin} › ${g.name}`;
+      g.items.forEach((item, index) => out.push({
+        item, index, tabId: tab.id, groupId: g.id, origin: here, list: g.items,
+      }));
+      walk(g.groups, here);
+    }
+  };
+  walk(tab.groups, tab.name);
   return out;
 }
 const allEntries = () => library.tabs.filter((t) => t.kind !== 'bible').flatMap(tabEntries);
@@ -166,7 +186,7 @@ function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
   el.className = 'item' + (onAir ? ' onair' : '');
   el.innerHTML = `
     ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : `<div style="width:96px;text-align:center;font-size:28px">${item.type === 'file' ? (item.kind === 'audio' ? '🎵' : '🎬') : '📖'}</div>`}
-    <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : item.type === 'file' ? (item.kind === 'audio' ? 'Música deste PC' : 'Filme/vídeo deste PC') : (item.duration || 'Vídeo do YouTube')}</small></div>
+    <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : item.type === 'file' ? (item.path ? (item.kind === 'audio' ? 'Música da pasta do PC' : 'Filme/vídeo da pasta do PC') : (item.kind === 'audio' ? 'Música deste PC' : 'Filme/vídeo deste PC')) : (item.duration || 'Vídeo do YouTube')}</small></div>
     ${showOrigin ? '<span class="origin"></span>' : ''}
     ${onAir ? '<span class="badge">NO AR</span>' : ''}
     ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover">🗑</button>' : ''}
@@ -216,6 +236,102 @@ function renderItems(box, entries, opts) {
   box.appendChild(list);
 }
 
+// Cartão de álbum (na raiz da aba ou dentro de outro álbum: sub-álbum
+// de pasta-fonte). parentGroups é a lista onde ele mora (para excluir).
+function groupCard(tab, g, parentGroups) {
+  const cover = g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail;
+  const card = document.createElement('div');
+  card.className = 'group';
+  const total = groupCount(g);
+  const subCount = (g.groups || []).length;
+  card.innerHTML = `
+    ${cover ? `<img src="${cover}" alt="">` : `<div class="cover">${g.kind === 'folder' ? '🗂️' : '💿'}</div>`}
+    <button class="dots" data-a="dots" title="Opções do álbum">⋯</button>
+    <b></b><small>${total} item(ns)${subCount ? ` · ${subCount} sub-álbum(ns)` : ''}${g.kind === 'folder' ? ' · pasta do PC' : ''}${g.resume ? ' · ⏯ continua de onde parou' : ''} — toque para abrir</small>
+    ${editMode ? '<div class="tools"><button data-a="rename">✎ Renomear</button><button data-a="del">✕ Excluir</button></div>' : ''}`;
+  card.querySelector('b').textContent = g.name;
+  card.onclick = () => { activeGroupId = g.id; render(); };
+  const removeGroup = async () => {
+    const extra = g.kind === 'folder'
+      ? '\n\nÉ um álbum de pasta: os arquivos continuam na pasta do PC, só sai do programa.'
+      : '';
+    if (!confirm(`Excluir o álbum "${g.name}" e seus ${total} itens?${extra}`)) return;
+    const idx = parentGroups.findIndex((x) => x.id === g.id);
+    if (idx >= 0) parentGroups.splice(idx, 1);
+    if (activeGroupId === g.id) activeGroupId = null;
+    await save(); render(); status(`Álbum "${g.name}" excluído.`);
+  };
+  card.querySelector('[data-a=dots]').onclick = (e) => {
+    e.stopPropagation();
+    // Tocar/enfileirar o álbum inteiro inclui os sub-álbuns, na ordem.
+    const refs = [];
+    const collect = (grp) => {
+      grp.items.forEach((item, index) => refs.push({ tabId: tab.id, groupId: grp.id, index }));
+      for (const sub of grp.groups || []) collect(sub);
+    };
+    collect(g);
+    const options = [
+      ['▶ Tocar álbum inteiro', async () => {
+        if (!refs.length) return status('Este álbum está vazio.');
+        await window.adorador.command({ type: 'project', ...refs[0] });
+        if (refs.length > 1) await window.adorador.command({ type: 'queue-add', items: refs.slice(1) });
+        status(`▶ Tocando o álbum "${g.name}" inteiro.`);
+      }],
+      ['⏭ Enfileirar álbum inteiro', async () => {
+        if (!refs.length) return status('Este álbum está vazio.');
+        await window.adorador.command({ type: 'queue-add', items: refs });
+        status(`⏭ Álbum "${g.name}" na fila (${refs.length} itens).`);
+      }],
+      [g.kind === 'folder' ? '🔄 Atualizar pasta (relê os arquivos)' : '🔄 Atualizar álbum (vídeos novos)',
+        () => updateAlbum(tab, g)],
+      [`⏯ Continuar de onde parei: ${g.resume ? 'ligado' : 'desligado'}`, async () => {
+        g.resume = !g.resume;
+        await save(); render();
+        status(g.resume
+          ? `⏯ Álbum "${g.name}": vai continuar de onde parou em cada item.`
+          : `Álbum "${g.name}": itens voltam a começar do início.`);
+      }],
+      ['📂 Abrir álbum', () => { activeGroupId = g.id; render(); }],
+    ];
+    if (editMode) {
+      options.push(
+        ['✎ Renomear álbum', async () => {
+          const name = await askText('Nome do álbum:', g.name);
+          if (!name || !name.trim()) return;
+          g.name = name.trim(); await save(); render();
+        }],
+        ...(g.kind === 'folder' ? [] : [['🧹 Limpar álbum (apagar os itens)', async () => {
+          if (!g.items.length) return status('Este álbum já está vazio.');
+          if (!confirm(`Apagar os ${g.items.length} itens do álbum "${g.name}"? O álbum continua existindo, vazio.`)) return;
+          g.items = []; g.cover = '';
+          await save(); render(); status(`Álbum "${g.name}" limpo.`);
+        }]]),
+        ['✕ Excluir álbum inteiro', removeGroup],
+      );
+    }
+    openMenu(e.currentTarget, options);
+  };
+  if (editMode) {
+    card.querySelector('[data-a=rename]').onclick = async (e) => {
+      e.stopPropagation();
+      const name = await askText('Nome do álbum:', g.name);
+      if (!name || !name.trim()) return;
+      g.name = name.trim();
+      await save(); render();
+    };
+    card.querySelector('[data-a=del]').onclick = (e) => { e.stopPropagation(); removeGroup(); };
+  }
+  return card;
+}
+
+function renderGroupCards(box, tab, groups) {
+  if (!(groups || []).length) return;
+  const grid = document.createElement('div');
+  grid.className = 'groups';
+  for (const g of groups) grid.appendChild(groupCard(tab, g, groups));
+  box.appendChild(grid);
+}
+
 function render() {
   document.body.classList.toggle('light', library.theme === 'light');
   $('#themeBtn').textContent = library.theme === 'light' ? '🌙 Escuro' : '☀️ Claro';
@@ -263,6 +379,7 @@ function render() {
       // Trocar de aba sai dos resultados da busca global.
       $('#globalSearch').value = '';
       activeTabId = tab.id; activeGroupId = null; render();
+      refreshTabFolders(tab); // pasta-fonte relê o disco ao abrir a aba
     };
     // Arrastar a aba para mudar a ordem (a Bíblia fica fixa na frente).
     if (tab.kind !== 'bible') {
@@ -308,16 +425,23 @@ function render() {
   const tab = activeTab();
   const group = activeGroup();
   if (activeGroupId && !group) activeGroupId = null;
+  const trail = group ? (groupTrail(tab.groups, group.id) || [group]) : [];
   $('#crumb').classList.toggle('hidden', !group);
-  if (group) $('#crumbTitle').textContent = `${tab.name} › ${group.name} (${group.items.length})`;
-  $('#newGroup').classList.toggle('hidden', !!group);
-  $('#importAsGroup').classList.toggle('hidden', !!group);
+  if (group) {
+    $('#crumbTitle').textContent =
+      `${tab.name} › ${trail.map((g) => g.name).join(' › ')} (${groupCount(group)})`;
+    $('#backBtn').textContent = trail.length > 1 ? `⬅ ${trail[trail.length - 2].name}` : `⬅ ${tab.name}`;
+  }
   $('#clearLoose').classList.toggle('hidden', !!group);
-  $('#clearGroup').classList.toggle('hidden', !group);
+  $('#clearGroup').classList.toggle('hidden', !group || group.kind === 'folder');
   $('#updateGroup').classList.toggle('hidden', !group);
-  $('#editHint').textContent = group
-    ? `Importar/adicionar agora entra dentro do álbum "${group.name}".`
-    : 'Importar playlist entra como itens soltos nesta aba; "Importar como álbum" cria um cartão (ex.: Adoradores 1) com as músicas dentro.';
+  $('#updateGroup').textContent = group && group.kind === 'folder'
+    ? '🔄 Atualizar esta pasta' : '🔄 Atualizar este álbum';
+  $('#editHint').textContent = group && group.kind === 'folder'
+    ? `Álbum da pasta "${group.folderPath}": os arquivos ficam na pasta do PC (nada é copiado). Adicione/apague arquivos lá e toque em "Atualizar esta pasta" — ou reabra a aba.`
+    : group
+      ? `Importar/adicionar agora entra dentro do álbum "${group.name}".`
+      : 'Importar playlist entra como itens soltos nesta aba; "Importar como álbum" cria um cartão (ex.: Adoradores 1) com as músicas dentro. "Pasta deste PC como álbum" lista os arquivos de uma pasta, com subpastas virando sub-álbuns.';
 
   const globalQEarly = $('#globalSearch').value.trim().toLowerCase();
   const isBibleTab = tab.kind === 'bible' && !globalQEarly;
@@ -337,88 +461,19 @@ function render() {
     box.appendChild(h);
     renderItems(box, /^\d+$/.test(globalQ) ? filterEntries(allEntries(), globalQ) : sorted(filterEntries(allEntries(), globalQ)), { showOrigin: true });
   } else if (group) {
+    if (!q) renderGroupCards(box, tab, group.groups);
+    const origin = `${tab.name} › ${trail.map((g) => g.name).join(' › ')}`;
     const entries = group.items.map((item, index) => ({
-      item, index, tabId: tab.id, groupId: group.id, origin: `${tab.name} › ${group.name}`, list: group.items,
+      item, index, tabId: tab.id, groupId: group.id, origin, list: group.items,
     }));
-    renderItems(box, q && !/^\d+$/.test(q) ? sorted(filterEntries(entries, q)) : (q ? filterEntries(entries, q) : sorted(entries)), { reorder: !q && sortMode() === 'playlist' });
+    if (entries.length || !(group.groups || []).length || q) {
+      renderItems(box, q && !/^\d+$/.test(q) ? sorted(filterEntries(entries, q)) : (q ? filterEntries(entries, q) : sorted(entries)), { reorder: !q && sortMode() === 'playlist' && group.kind !== 'folder' });
+    }
   } else if (q) {
     // Busca dentro da aba alcança itens soltos e álbuns, mostrando a origem.
     renderItems(box, /^\d+$/.test(q) ? filterEntries(tabEntries(tab), q) : sorted(filterEntries(tabEntries(tab), q)), { showOrigin: true });
   } else {
-    if ((tab.groups || []).length) {
-      const grid = document.createElement('div');
-      grid.className = 'groups';
-      for (const g of tab.groups) {
-        const cover = g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail;
-        const card = document.createElement('div');
-        card.className = 'group';
-        card.innerHTML = `
-          ${cover ? `<img src="${cover}" alt="">` : '<div class="cover">💿</div>'}
-          <button class="dots" data-a="dots" title="Opções do álbum">⋯</button>
-          <b></b><small>${g.items.length} item(ns) — toque para abrir</small>
-          ${editMode ? '<div class="tools"><button data-a="rename">✎ Renomear</button><button data-a="del">✕ Excluir</button></div>' : ''}`;
-        card.querySelector('b').textContent = g.name;
-        card.onclick = () => { activeGroupId = g.id; render(); };
-        card.querySelector('[data-a=dots]').onclick = (e) => {
-          e.stopPropagation();
-          const refs = g.items.map((item, index) => ({ tabId: tab.id, groupId: g.id, index }));
-          const options = [
-            ['▶ Tocar álbum inteiro', async () => {
-              if (!refs.length) return status('Este álbum está vazio.');
-              await window.adorador.command({ type: 'project', ...refs[0] });
-              if (refs.length > 1) await window.adorador.command({ type: 'queue-add', items: refs.slice(1) });
-              status(`▶ Tocando o álbum "${g.name}" inteiro.`);
-            }],
-            ['⏭ Enfileirar álbum inteiro', async () => {
-              if (!refs.length) return status('Este álbum está vazio.');
-              await window.adorador.command({ type: 'queue-add', items: refs });
-              status(`⏭ Álbum "${g.name}" na fila (${refs.length} itens).`);
-            }],
-            ['🔄 Atualizar álbum (vídeos novos)', () => updateAlbum(tab, g)],
-            ['📂 Abrir álbum', () => { activeGroupId = g.id; render(); }],
-          ];
-          if (editMode) {
-            options.push(
-              ['✎ Renomear álbum', async () => {
-                const name = await askText('Nome do álbum:', g.name);
-                if (!name || !name.trim()) return;
-                g.name = name.trim(); await save(); render();
-              }],
-              ['🧹 Limpar álbum (apagar os itens)', async () => {
-                if (!g.items.length) return status('Este álbum já está vazio.');
-                if (!confirm(`Apagar os ${g.items.length} itens do álbum "${g.name}"? O álbum continua existindo, vazio.`)) return;
-                g.items = []; g.cover = '';
-                await save(); render(); status(`Álbum "${g.name}" limpo.`);
-              }],
-              ['✕ Excluir álbum inteiro', async () => {
-                if (!confirm(`Excluir o álbum "${g.name}" e suas ${g.items.length} músicas?`)) return;
-                tab.groups = tab.groups.filter((x) => x.id !== g.id);
-                await save(); render(); status(`Álbum "${g.name}" excluído.`);
-              }],
-            );
-          }
-          openMenu(e.currentTarget, options);
-        };
-        if (editMode) {
-          card.querySelector('[data-a=rename]').onclick = async (e) => {
-            e.stopPropagation();
-            const name = await askText('Nome do álbum:', g.name);
-            if (!name || !name.trim()) return;
-            g.name = name.trim();
-            await save(); render();
-          };
-          card.querySelector('[data-a=del]').onclick = async (e) => {
-            e.stopPropagation();
-            if (!confirm(`Excluir o álbum "${g.name}" e suas ${g.items.length} músicas?`)) return;
-            tab.groups = tab.groups.filter((x) => x.id !== g.id);
-            await save(); render();
-            status(`Álbum "${g.name}" excluído.`);
-          };
-        }
-        grid.appendChild(card);
-      }
-      box.appendChild(grid);
-    }
+    renderGroupCards(box, tab, tab.groups);
     if (tab.items.length || !(tab.groups || []).length) {
       if ((tab.groups || []).length && tab.items.length) {
         const h = document.createElement('h3');
@@ -444,6 +499,7 @@ function render() {
     playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` :
     playback.mode === 'service' && playback.service ? `📺 ${playback.service.name} na TV/projeção` : 'Tela de boas-vindas';
   $('#serviceTools').classList.toggle('hidden', playback.mode !== 'service');
+  renderProgress(playback.position || 0, playback.duration || progressDuration);
 
   const queue = playback.queue || [];
   $('#queueTitle').textContent = `⏭ Fila de reprodução${queue.length ? ` (${queue.length})` : ''}`;
@@ -567,6 +623,7 @@ const KNOWN_SERVICES = [
   { name: 'YouTube', url: 'https://www.youtube.com/' },
   { name: 'Disney+', url: 'https://www.disneyplus.com/', widevine: true },
   { name: 'Prime Video', url: 'https://www.primevideo.com/' },
+  { name: 'HBO Max', url: 'https://play.max.com/', widevine: true },
   { name: 'Globoplay', url: 'https://globoplay.globo.com/' },
 ];
 
@@ -637,12 +694,17 @@ function renderBrowseDest() {
     o.value = tab.id + '|';
     o.textContent = `Aba ${tab.name} (itens soltos)`;
     sel.appendChild(o);
-    for (const g of tab.groups || []) {
-      const og = document.createElement('option');
-      og.value = tab.id + '|' + g.id;
-      og.textContent = `${tab.name} › álbum ${g.name}`;
-      sel.appendChild(og);
-    }
+    const walk = (groups, origin) => {
+      for (const g of groups || []) {
+        if (g.kind === 'folder') continue; // pasta-fonte é espelho do disco
+        const og = document.createElement('option');
+        og.value = tab.id + '|' + g.id;
+        og.textContent = `${origin} › álbum ${g.name}`;
+        sel.appendChild(og);
+        walk(g.groups, `${origin} › ${g.name}`);
+      }
+    };
+    walk(tab.groups, tab.name);
   }
   if ([...sel.options].some((o) => o.value === current)) sel.value = current;
 }
@@ -650,7 +712,7 @@ function renderBrowseDest() {
 function browseDestination() {
   const [tabId, groupId] = ($('#browseDest').value || '').split('|');
   const tab = library.tabs.find((t) => t.id === tabId) || library.tabs.find((t) => t.kind !== 'bible');
-  const group = tab && groupId ? (tab.groups || []).find((g) => g.id === groupId) : null;
+  const group = tab && groupId ? findGroupIn(tab.groups, groupId) : null;
   return { tab, group };
 }
 
@@ -672,13 +734,40 @@ function renderYoutubeStatus(s) {
   $('#adblockToggle').checked = s.adblock !== false;
 }
 
+function renderUpdateStatus(s) {
+  if (!s) return;
+  const box = $('#updateStatus');
+  const dl = $('#updateDownload');
+  const inst = $('#updateInstall');
+  dl.classList.toggle('hidden', s.state !== 'available');
+  inst.classList.toggle('hidden', s.state !== 'downloaded');
+  if (s.state === 'available') dl.textContent = `⬇ Baixar a v${s.version}`;
+  if (s.state === 'downloading') {
+    box.textContent = `Baixando a v${s.version}… ${s.percent || 0}%`;
+  } else if (s.message) {
+    box.textContent = s.message;
+  } else {
+    box.textContent = `Versão atual: v${s.current}. Ao abrir, o programa confere se saiu versão nova.`;
+  }
+  if (s.state === 'available') status(`🔄 Tem versão nova do Adorador: v${s.version}. Veja em Atualizações.`);
+}
+
 async function init() {
   library = await window.adorador.getLibrary();
   if (!library.settings) library.settings = { adblock: true };
-  for (const t of library.tabs) if (!Array.isArray(t.groups)) t.groups = [];
+  const normGroups = (groups) => {
+    for (const g of groups || []) {
+      if (!Array.isArray(g.items)) g.items = [];
+      if (!Array.isArray(g.groups)) g.groups = [];
+      normGroups(g.groups);
+    }
+  };
+  for (const t of library.tabs) { if (!Array.isArray(t.groups)) t.groups = []; normGroups(t.groups); }
   if (!Array.isArray(library.services)) library.services = [];
   renderYoutubeStatus(await window.adorador.youtubeStatus());
   window.adorador.onYoutubeStatus(renderYoutubeStatus);
+  renderUpdateStatus(await window.adorador.updateStatus());
+  window.adorador.onUpdateStatus(renderUpdateStatus);
   if (!Array.isArray(library.screens) || !library.screens.length) {
     library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
   }
@@ -697,7 +786,11 @@ $('#sortMode').addEventListener('change', async (e) => {
   await save(); render();
 });
 $('#globalSearch').addEventListener('input', render);
-$('#backBtn').onclick = () => { activeGroupId = null; render(); };
+$('#backBtn').onclick = () => {
+  const trail = groupTrail(activeTab().groups, activeGroupId) || [];
+  activeGroupId = trail.length > 1 ? trail[trail.length - 2].id : null;
+  render();
+};
 $('#settingsBtn').onclick = () => {
   editMode = !editMode;
   render();
@@ -710,6 +803,12 @@ $('#themeBtn').onclick = async () => {
   await save(); render();
 };
 $('#projectionBtn').onclick = () => window.adorador.openProjection();
+$('#updateCheck').onclick = async () => renderUpdateStatus(await window.adorador.checkUpdates());
+$('#updateDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
+$('#updateInstall').onclick = async () => {
+  if (!confirm('Instalar a atualização agora? O Adorador fecha, o instalador abre por cima e suas abas ficam salvas.')) return;
+  await window.adorador.installUpdate();
+};
 $('#ytLogin').onclick = () => window.adorador.youtubeLogin();
 $('#ytLogout').onclick = async () => {
   if (!confirm('Sair da conta do YouTube neste PC? O Premium para de valer na projeção até entrar de novo.')) return;
@@ -730,7 +829,56 @@ document.querySelectorAll('[data-seek]').forEach((b) => {
   b.onclick = () => window.adorador.command({ type: 'seek', seconds: Number(b.dataset.seek) });
 });
 $('#volume').addEventListener('input', (e) => window.adorador.command({ type: 'volume', value: Number(e.target.value) }));
+// Barra de progresso: posição/duração do que está tocando; arrastar
+// vai direto ao ponto (filme local e YouTube).
+const fmtTime = (sec) => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+let progressDuration = 0;
+function renderProgress(position, duration) {
+  progressDuration = duration || 0;
+  const box = $('#progressBox');
+  const show = playback.mode === 'item' && progressDuration > 0;
+  box.classList.toggle('hidden', !show);
+  if (!show) return;
+  const bar = $('#progress');
+  bar.max = Math.floor(progressDuration);
+  if (document.activeElement !== bar) bar.value = Math.floor(position || 0);
+  $('#progressTime').textContent = `${fmtTime(position)} / ${fmtTime(progressDuration)}`;
+}
+$('#progress').addEventListener('change', (e) => {
+  window.adorador.command({ type: 'seek-to', seconds: Number(e.target.value) });
+});
+window.adorador.onProgress((p) => renderProgress(p.position, p.duration));
 $('#muteBtn').onclick = () => window.adorador.command({ type: 'mute' });
+
+// Relê as pastas-fonte de uma aba (no máximo a cada 10s por aba) para
+// refletir arquivo adicionado/apagado na pasta do PC.
+const folderRefreshAt = {};
+async function refreshTabFolders(tab, force = false) {
+  const folders = (tab.groups || []).filter((g) => g.kind === 'folder' && g.folderPath);
+  if (!folders.length) return;
+  const now = Date.now();
+  if (!force && now - (folderRefreshAt[tab.id] || 0) < 10000) return;
+  folderRefreshAt[tab.id] = now;
+  let changed = false;
+  for (let i = 0; i < tab.groups.length; i++) {
+    const g = tab.groups[i];
+    if (g.kind !== 'folder' || !g.folderPath) continue;
+    try {
+      const fresh = await window.adorador.rescanFolder(g);
+      if (fresh && JSON.stringify(fresh) !== JSON.stringify(g)) {
+        tab.groups[i] = fresh;
+        changed = true;
+      }
+    } catch { /* pasta fora do ar: mantém como estava */ }
+  }
+  if (changed) { await save(); render(); }
+}
 
 // Lista onde o conteúdo novo entra: álbum aberto ou itens soltos da aba.
 const targetList = () => (activeGroup() ? activeGroup().items : activeTab().items);
@@ -752,9 +900,10 @@ async function importPlaylist(asGroup) {
     let added;
     let where;
     if (asGroup) {
-      // Vídeos entram DENTRO do álbum novo; a raiz da aba mostra o cartão.
-      ({ added } = window.AdoradorGroups.importPlaylistAsGroup(tab, groupName, videos, uid, url));
-      activeGroupId = null;
+      // Vídeos entram DENTRO do álbum novo (sub-álbum, se um álbum está aberto).
+      const host = activeGroup() ? { groups: activeGroup().groups } : tab;
+      ({ added } = window.AdoradorGroups.importPlaylistAsGroup(host, groupName, videos, uid, url));
+      if (!activeGroup()) activeGroupId = null;
       where = `no álbum "${groupName}"`;
     } else {
       added = window.AdoradorGroups.addVideos(targetList(), videos, uid);
@@ -775,7 +924,8 @@ $('#newGroup').onclick = async () => {
   const name = await askText('Nome do novo álbum (ex.: Adoradores 2):');
   if (!name || !name.trim()) return;
   const g = window.AdoradorGroups.createGroup(name, uid);
-  activeTab().groups.push(g);
+  g.groups = [];
+  (activeGroup() ? activeGroup().groups : activeTab().groups).push(g);
   activeGroupId = g.id;
   await save(); render();
   status(`Álbum "${g.name}" criado. Importe uma playlist ou adicione vídeos dentro dele.`);
@@ -810,8 +960,8 @@ $('#exportConfig').onclick = async () => {
     if (result) {
       const file = result.filePath || result;
       status('✅ Abas exportadas para ' + file + '. Mande esse arquivo para a outra igreja.' +
-        (result.localFiles
-          ? ` Atenção: ${result.localFiles} arquivo(s) deste PC não foram no arquivo de configuração (são arquivos locais).`
+        ((result.localFiles || result.folderAlbums)
+          ? ` Atenção: ${result.localFiles || 0} arquivo(s) e ${result.folderAlbums || 0} álbum(ns) de pasta deste PC não foram no arquivo de configuração (são locais).`
           : ''));
     }
   } catch (e) { status('❌ ' + e.message); }
@@ -821,7 +971,7 @@ $('#importConfig').onclick = async () => {
     const config = await window.adorador.importConfig();
     if (!config) return;
     const total = config.tabs.reduce((n, t) =>
-      n + t.items.length + (t.groups || []).reduce((m, g) => m + g.items.length, 0), 0);
+      n + t.items.length + (t.groups || []).reduce((m, g) => m + groupCount(g), 0), 0);
     if (!confirm(
       `Importar ${config.tabs.length} aba(s) com ${total} item(ns)?\n\n` +
       'Isso SUBSTITUI suas abas atuais pelas do arquivo. ' +
@@ -840,6 +990,20 @@ $('#importConfig').onclick = async () => {
 // Atualizar álbum: reimporta a playlist de origem somando só os vídeos
 // novos (sem duplicar). Álbum antigo sem link guardado pede o link uma vez.
 async function updateAlbum(tab, group) {
+  if (group.kind === 'folder' && group.folderPath) {
+    status(`Relendo a pasta "${group.name}"…`);
+    try {
+      const fresh = await window.adorador.rescanFolder(group);
+      if (!fresh) return;
+      const before = groupCount(group);
+      Object.assign(group, fresh);
+      await save(); render();
+      const after = groupCount(group);
+      status(`✅ Pasta "${group.name}" atualizada: ${after} arquivo(s)` +
+        (after !== before ? ` (antes eram ${before}).` : ', nada mudou.'));
+    } catch (e) { status('❌ ' + e.message); }
+    return;
+  }
   let url = group.sourceUrl;
   if (!url) {
     url = await askText(`Cole o link da playlist de origem do álbum "${group.name}" (fica guardado para as próximas atualizações):`);
@@ -897,6 +1061,22 @@ $('#addLocalFile').onclick = async () => {
   } catch (e) { status('❌ ' + e.message); }
 };
 
+// Pasta do PC como álbum (subpastas viram sub-álbuns, sem copiar nada).
+$('#addFolder').onclick = async () => {
+  try {
+    const group = await window.adorador.pickFolder();
+    if (!group) return;
+    const host = activeGroup() ? activeGroup().groups : activeTab().groups;
+    if (host.some((g) => g.folderPath === group.folderPath)) {
+      return status(`A pasta "${group.name}" já está aqui como álbum.`);
+    }
+    host.push(group);
+    await save(); render();
+    status(`🗂️ Pasta "${group.name}" virou álbum com ${groupCount(group)} arquivo(s). ` +
+      'Adicione/apague arquivos na pasta e atualize pelo ⋯ do álbum ou reabrindo a aba.');
+  } catch (e) { status('❌ ' + e.message); }
+};
+
 // YouTube dentro do programa.
 $('#browseOpen').onclick = async () => {
   await window.adorador.openYoutubeBrowse();
@@ -944,6 +1124,14 @@ $('#browseAddPlaylist').onclick = async () => {
 // Organização mudada pelo celular reflete aqui.
 window.adorador.onLibrary((lib) => {
   if (!lib || !lib.settings) return;
+  // Fora do modo edição, aceita a biblioteca nova inteira (ex.: pasta-
+  // fonte relida pelo processo principal para o celular).
+  if (!editMode && Array.isArray(lib.tabs) && JSON.stringify(lib) !== JSON.stringify(library)) {
+    library = lib;
+    $('#sortMode').value = sortMode();
+    render();
+    return;
+  }
   library.settings = { ...(library.settings || {}), sortMode: lib.settings.sortMode };
   $('#sortMode').value = sortMode();
   render();
