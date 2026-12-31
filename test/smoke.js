@@ -252,8 +252,11 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   const opHtml = await (await fetch(base + '/projection')).text(); // só para garantir servidor de pé
   assert.ok(opHtml.length > 0);
   const fs = require('fs');
-  const operatorHtml = fs.readFileSync('src/operator.html', 'utf8');
-  const operatorJs = fs.readFileSync('src/operator.js', 'utf8');
+  // No Windows o checkout vem com CRLF; normaliza para as verificações de
+  // texto (inclusive as de várias linhas) valerem igual nos dois sistemas.
+  const readSrc = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+  const operatorHtml = readSrc('src/operator.html');
+  const operatorJs = readSrc('src/operator.js');
   assert.ok(operatorHtml.includes('globalSearch'), 'busca global no topo');
   assert.ok(operatorHtml.includes('settingsBtn'), 'botão de configurações/modo edição');
   assert.ok(operatorJs.includes('editMode'), 'edição escondida no uso normal');
@@ -265,10 +268,10 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.ok(operatorHtml.includes('muteBtn'), 'botão de mudo no operador');
   assert.ok(operatorJs.includes("$('#globalSearch').value = ''"), 'trocar de aba limpa a busca global');
   assert.ok(projJs.includes('desiredVolume') && projJs.includes('unMute'), 'projeção aplica volume definido ao começar');
-  const mainJs = fs.readFileSync('src/main.js', 'utf8');
+  const mainJs = readSrc('src/main.js');
   assert.ok(mainJs.includes("case 'mute'"), 'comando de mudo no processo principal');
   assert.ok(mainJs.includes('applyFallbackVolume'), 'volume vale no plano B');
-  const remoteHtml = fs.readFileSync('src/remote.html', 'utf8');
+  const remoteHtml = readSrc('src/remote.html');
   assert.ok(remoteHtml.includes('muteBtn'), 'botão de mudo no celular');
   assert.ok(remoteHtml.includes('id="volume"'), 'slider de volume no celular');
   assert.ok(remote.includes('queue-add'), 'celular enfileira itens');
