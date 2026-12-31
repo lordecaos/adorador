@@ -3,6 +3,7 @@ const assert = require('assert');
 const yt = require('../src/lib/youtube');
 const { startRemoteServer, pickAddress } = require('../src/lib/remote-server');
 const groups = require('../src/lib/groups');
+const bible = require('../src/lib/bible');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -22,6 +23,23 @@ const groups = require('../src/lib/groups');
   assert.strictEqual(tab.items.length, 1, 'itens soltos da aba intactos');
   assert.ok(group.cover.includes('aaa111'), 'capa do álbum é a do primeiro vídeo');
 }
+// Atualizar álbum: sourceUrl guardado e reimportação soma só os novos.
+{
+  let n = 100;
+  const uid = () => 'u' + (++n);
+  const tab = { id: 't', name: 'Sábado', items: [], groups: [] };
+  const url = 'https://www.youtube.com/playlist?list=PLprovai';
+  const { group } = groups.importPlaylistAsGroup(tab, 'Provai e Vede', [{ videoId: 'v1', title: '1' }], uid, url);
+  assert.strictEqual(group.sourceUrl, url, 'álbum guarda a playlist de origem');
+  const added = groups.addVideos(group.items, [{ videoId: 'v1', title: '1' }, { videoId: 'v2', title: '2' }], uid);
+  assert.strictEqual(added, 1, 'atualizar soma só o vídeo novo');
+  assert.strictEqual(group.items.length, 2);
+}
+// Bíblia: 66 livros, só traduções de domínio público.
+assert.strictEqual(bible.BOOKS.length, 66, '66 livros');
+assert.ok(bible.TRANSLATIONS.every((t) => /domínio público/i.test(t.license)), 'só traduções livres');
+assert.strictEqual(bible.bookByCode('JHN').name, 'João');
+assert.strictEqual(bible.bookByCode('PSA').chapters, 150);
 
 assert.strictEqual(yt.playlistIdFromUrl('https://www.youtube.com/playlist?list=PLabc123456789'), 'PLabc123456789');
 assert.strictEqual(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
@@ -74,6 +92,15 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.ok(mainJs.includes('applyFallbackVolume'), 'volume vale no plano B');
   const remoteHtml = fs.readFileSync('src/remote.html', 'utf8');
   assert.ok(remoteHtml.includes('muteBtn'), 'botão de mudo no celular');
+  assert.ok(remoteHtml.includes('id="volume"'), 'slider de volume no celular');
+  assert.ok(remote.includes('queue-add'), 'celular enfileira itens');
+  assert.ok(!remote.includes("box.innerHTML = '<p class=\"muted\">Nada encontrado.</p>'"),
+    'celular não apaga cartões de álbuns quando não há itens soltos');
+  assert.ok(operatorJs.includes('queue-add') && operatorJs.includes('askPlayChoice'), 'fila no operador');
+  assert.ok(operatorJs.includes('updateAlbum') && operatorJs.includes('clearLoose'), 'atualizar/limpar álbum e aba');
+  assert.ok(operatorHtml.includes('bibleTranslation'), 'seletor de tradução da Bíblia');
+  assert.ok(mainJs.includes("case 'queue-add'") && mainJs.includes('playNext'), 'fila no processo principal');
+  assert.ok(mainJs.includes('bible:book'), 'download/cache dos livros da Bíblia');
   const r = await fetch(base + '/api/command', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'next' }),

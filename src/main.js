@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const QRCode = require('qrcode');
 const yt = require('./lib/youtube');
+const bible = require('./lib/bible');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -100,7 +101,7 @@ function openYoutubeLogin() {
 }
 
 // Estado compartilhado (o que está no ar e a fila da aba atual).
-let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false, volume: 100, muted: false };
+let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false, volume: 100, muted: false, queue: [], bible: null };
 let volumeBeforeMute = 100; // para o botão de mudo restaurar o volume anterior
 let volumeSaveTimer = null;
 let library = null; // { tabs: [...], theme: 'dark'|'light' }
@@ -194,13 +195,48 @@ function listFor(tabId, groupId) {
   return group ? group.items : null;
 }
 
-function projectIndex(tabId, groupId, index) {
+function projectIndex(tabId, groupId, index, itemSnapshot) {
   const list = listFor(tabId, groupId);
-  if (!list || !list[index]) return playback;
+  const item = (list && list[index]) || itemSnapshot;
+  if (!item) return playback;
+  const queued = playback.queue && playback.queue[0];
   return setPlayback({
-    mode: 'item', tabId, groupId: groupId || null, index, item: list[index],
-    next: list[index + 1] || null, playing: true,
+    mode: 'item', bible: null, tabId, groupId: groupId || null, index, item,
+    next: queued ? queued.item : ((list && list[index + 1]) || null), playing: true,
   });
+}
+
+// Fila de reprodução: itens enfileirados tocam um depois do outro quando o
+// atual termina (ou ao pular). Cada entrada guarda uma cópia do item, para
+// a fila não quebrar se a biblioteca for editada no meio do culto.
+function queueEntry(tabId, groupId, index) {
+  const list = listFor(tabId, groupId);
+  if (!list || !list[index]) return null;
+  return { tabId, groupId: groupId || null, index, item: list[index] };
+}
+
+function refreshNext() {
+  const list = listFor(playback.tabId, playback.groupId);
+  const queued = playback.queue && playback.queue[0];
+  playback.next = queued ? queued.item : ((list && list[playback.index + 1]) || null);
+}
+
+function enqueue(refs) {
+  const entries = (refs || []).map((r) => queueEntry(r.tabId, r.groupId || null, r.index)).filter(Boolean);
+  if (!entries.length) return playback;
+  playback.queue = [...(playback.queue || []), ...entries];
+  refreshNext();
+  return setPlayback({});
+}
+
+// Próximo: a fila manda; sem fila, segue a lista atual (álbum/aba).
+function playNext() {
+  if (playback.queue && playback.queue.length) {
+    const [head, ...rest] = playback.queue;
+    playback.queue = rest;
+    return projectIndex(head.tabId, head.groupId, head.index, head.item);
+  }
+  return projectIndex(playback.tabId, playback.groupId, playback.index + 1);
 }
 
 function projectionUrl() {
@@ -250,7 +286,7 @@ function handleCommand(cmd) {
     return playback;
   }
   // Clicou num hino (ou próximo/anterior) sem projeção aberta: abre sozinha.
-  if (['project', 'next', 'prev'].includes(type)) {
+  if (['project', 'next', 'prev', 'bible'].includes(type)) {
     if (!projectionWin || projectionWin.isDestroyed()) createProjection();
     else if (projectionFallback) loadProjectionPage();
   }
@@ -263,7 +299,15 @@ function handleCommand(cmd) {
   }
   switch (type) {
     case 'project': return projectIndex(cmd.tabId, cmd.groupId || null, cmd.index);
-    case 'next': return projectIndex(playback.tabId, playback.groupId, playback.index + 1);
+    case 'queue-add': return enqueue(cmd.items || [cmd]);
+    case 'queue-remove': {
+      playback.queue = (playback.queue || []).filter((_, i) => i !== cmd.queueIndex);
+      refreshNext();
+      return setPlayback({});
+    }
+    case 'queue-clear': playback.queue = []; refreshNext(); return setPlayback({});
+    case 'bible': return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, playing: false });
+    case 'next': return playNext();
     case 'prev': return projectIndex(playback.tabId, playback.groupId, Math.max(0, playback.index - 1));
     case 'play': return setPlayback({ playing: true });
     case 'pause': return setPlayback({ playing: false });
@@ -271,8 +315,8 @@ function handleCommand(cmd) {
     case 'seek': send('seek', cmd.seconds || 0); return playback;
     case 'volume': return setVolume(cmd.value);
     case 'mute': return toggleMute();
-    case 'black': return setPlayback({ mode: 'black', playing: false });
-    case 'welcome': return setPlayback({ mode: 'welcome', playing: false });
+    case 'black': return setPlayback({ mode: 'black', bible: null, playing: false });
+    case 'welcome': return setPlayback({ mode: 'welcome', bible: null, playing: false });
     default: return playback;
   }
 }
@@ -339,6 +383,8 @@ function sanitizeConfig(data) {
       const items = cleanItems(g.items);
       groups.push({
         id: uid(), name: g.name.slice(0, 80) || 'Álbum',
+        sourceUrl: typeof g.sourceUrl === 'string' && /^https:\/\/(www\.)?youtube\.com\//.test(g.sourceUrl)
+          ? g.sourceUrl.slice(0, 500) : '',
         cover: typeof g.cover === 'string' && g.cover.startsWith('https://')
           ? g.cover : ((items.find((i) => i.thumbnail) || {}).thumbnail || ''),
         items,
@@ -431,6 +477,24 @@ app.whenReady().then(async () => {
     return { videoId, title: await yt.fetchVideoTitle(videoId), thumbnail: yt.thumb(videoId) };
   });
   ipcMain.handle('projection:fallback', (_e, videoId) => openWatchFallback(videoId));
+  // Bíblia: só traduções de domínio público (ver src/lib/bible.js). O texto
+  // de cada livro baixa na primeira vez e fica em cache no PC.
+  ipcMain.handle('bible:book', async (_e, translation, code) => {
+    if (!bible.TRANSLATIONS.some((t) => t.code === translation) || !bible.bookByCode(code)) {
+      throw new Error('Tradução ou livro inválido.');
+    }
+    const file = path.join(app.getPath('userData'), 'biblia', translation, code + '.json');
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* baixa abaixo */ }
+    const url = 'https://raw.githubusercontent.com/Projeto-Euaggelion/biblia.data/main/data/canonical/'
+      + translation + '/' + code + '.json';
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Não consegui baixar este livro agora (confira a internet). Depois de baixado uma vez, ele fica guardado no PC.');
+    const data = await res.json();
+    if (!data || !Array.isArray(data.chapters)) throw new Error('Texto do livro veio inválido.');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data));
+    return data;
+  });
   // Exportar/importar a configuração (abas + itens + ajustes) para outra
   // igreja usar igual. Não vai login/cookie nenhum no arquivo.
   ipcMain.handle('config:export', async () => {

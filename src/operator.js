@@ -17,36 +17,107 @@ const tabCount = (tab) => tab.items.length + (tab.groups || []).reduce((n, g) =>
 
 async function save() { library = await window.adorador.saveLibrary(library); }
 
-// Diálogo próprio de texto. O Electron NÃO implementa window.prompt()
-// (ele devolve null sem mostrar nada) — era por isso que "Nova aba" e o
-// nome do álbum em "Importar como álbum" não funcionavam.
+// Diálogo próprio de texto (overlay). O Electron NÃO implementa
+// window.prompt() (devolve null sem mostrar nada) e o <dialog> nativo
+// não deixava digitar no PC do Lucas — por isso overlay próprio, com
+// foco garantido no campo e OK vazio avisando sem fechar.
 function askText(title, initial = '', { multiline = false } = {}) {
   return new Promise((resolve) => {
     const dlg = $('#askDialog');
     const input = multiline ? $('#askText') : $('#askInput');
     $('#askTitle').textContent = title;
+    $('#askError').textContent = '';
     $('#askInput').classList.toggle('hidden', multiline);
     $('#askText').classList.toggle('hidden', !multiline);
     input.value = initial || '';
+    dlg.classList.remove('hidden');
     const done = (value) => {
       $('#askOk').onclick = null;
       $('#askCancel').onclick = null;
       dlg.onkeydown = null;
-      dlg.onclose = null;
-      if (dlg.open) dlg.close();
+      dlg.classList.add('hidden');
       resolve(value);
     };
-    $('#askOk').onclick = () => done(input.value);
+    const confirm = () => {
+      if (!input.value.trim()) {
+        $('#askError').textContent = 'Digite um nome para continuar (ou toque em Cancelar).';
+        input.focus();
+        return;
+      }
+      done(input.value);
+    };
+    $('#askOk').onclick = confirm;
     $('#askCancel').onclick = () => done(null);
     dlg.onkeydown = (e) => {
-      if (e.key === 'Enter' && !multiline) { e.preventDefault(); done(input.value); }
+      if (e.key === 'Enter' && !multiline) { e.preventDefault(); confirm(); }
       if (e.key === 'Escape') { e.preventDefault(); done(null); }
     };
-    dlg.onclose = () => resolve(null);
-    dlg.showModal();
-    input.focus();
-    input.select();
+    // Foco depois de mostrar (e de novo um instante depois, por segurança).
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+    setTimeout(() => { if (!dlg.classList.contains('hidden')) input.focus(); }, 60);
   });
+}
+
+// "Tocar agora ou em seguida?" quando já tem algo tocando.
+function askPlayChoice(title) {
+  return new Promise((resolve) => {
+    const dlg = $('#choiceDialog');
+    $('#choiceTitle').textContent = title;
+    $('#choiceText').textContent = 'Já tem algo tocando. Quer substituir agora ou colocar na fila para tocar em seguida?';
+    dlg.classList.remove('hidden');
+    const done = (value) => {
+      $('#choiceNow').onclick = null;
+      $('#choiceQueue').onclick = null;
+      $('#choiceCancel').onclick = null;
+      dlg.classList.add('hidden');
+      resolve(value);
+    };
+    $('#choiceNow').onclick = () => done('now');
+    $('#choiceQueue').onclick = () => done('queue');
+    $('#choiceCancel').onclick = () => done(null);
+  });
+}
+
+// Menu ⋯ simples, ancorado no botão clicado.
+function openMenu(anchor, options) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const menu = document.createElement('div');
+  menu.className = 'menu';
+  for (const [label, fn] of options) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { menu.remove(); fn(); };
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.min(r.bottom + 4, window.innerHeight - menu.offsetHeight - 8) + 'px';
+  setTimeout(() => {
+    const close = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', close); } };
+    document.addEventListener('click', close);
+  }, 0);
+}
+
+const isPlayingItem = () => playback.mode === 'item' && playback.playing;
+const refOf = (e) => ({ tabId: e.tabId, groupId: e.groupId || null, index: e.index });
+
+async function playEntry(entry) {
+  if (isPlayingItem()) {
+    const choice = await askPlayChoice(entry.item.title);
+    if (choice === 'queue') {
+      await window.adorador.command({ type: 'queue-add', items: [refOf(entry)] });
+      status(`⏭ Na fila: "${entry.item.title}" toca em seguida.`);
+      return;
+    }
+    if (choice !== 'now') return;
+  }
+  window.adorador.command({ type: 'project', ...refOf(entry) });
+}
+
+async function queueEntry(entry) {
+  await window.adorador.command({ type: 'queue-add', items: [refOf(entry)] });
+  status(`⏭ Na fila: "${entry.item.title}".`);
 }
 
 // Busca: número puro usa a regra do hino (001 = 1, exato primeiro, depois
@@ -95,11 +166,15 @@ function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
     ${showOrigin ? '<span class="origin"></span>' : ''}
     ${onAir ? '<span class="badge">NO AR</span>' : ''}
     ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover">🗑</button>' : ''}
+    <button data-a="dots" title="Mais opções">⋯</button>
     <button data-a="play" class="primary">▶ Projetar</button>`;
   el.querySelector('b').textContent = item.title;
   if (showOrigin) el.querySelector('.origin').textContent = entry.origin;
-  el.querySelector('[data-a=play]').onclick = () =>
-    window.adorador.command({ type: 'project', tabId, groupId, index });
+  el.querySelector('[data-a=play]').onclick = () => playEntry(entry);
+  el.querySelector('[data-a=dots]').onclick = (e) => openMenu(e.currentTarget, [
+    ['▶ Tocar agora', () => window.adorador.command({ type: 'project', ...refOf(entry) })],
+    ['⏭ Tocar em seguida (fila)', () => queueEntry(entry)],
+  ]);
   if (reorder && editMode) {
     el.querySelector('[data-a=del]').onclick = async () => {
       if (!confirm(`Remover "${item.title}"?`)) return;
@@ -207,6 +282,9 @@ function render() {
   if (group) $('#crumbTitle').textContent = `${tab.name} › ${group.name} (${group.items.length})`;
   $('#newGroup').classList.toggle('hidden', !!group);
   $('#importAsGroup').classList.toggle('hidden', !!group);
+  $('#clearLoose').classList.toggle('hidden', !!group);
+  $('#clearGroup').classList.toggle('hidden', !group);
+  $('#updateGroup').classList.toggle('hidden', !group);
   $('#editHint').textContent = group
     ? `Importar/adicionar agora entra dentro do álbum "${group.name}".`
     : 'Importar playlist entra como itens soltos nesta aba; "Importar como álbum" cria um cartão (ex.: Adoradores 1) com as músicas dentro.';
@@ -239,10 +317,51 @@ function render() {
         card.className = 'group';
         card.innerHTML = `
           ${cover ? `<img src="${cover}" alt="">` : '<div class="cover">💿</div>'}
+          <button class="dots" data-a="dots" title="Opções do álbum">⋯</button>
           <b></b><small>${g.items.length} item(ns) — toque para abrir</small>
           ${editMode ? '<div class="tools"><button data-a="rename">✎ Renomear</button><button data-a="del">✕ Excluir</button></div>' : ''}`;
         card.querySelector('b').textContent = g.name;
         card.onclick = () => { activeGroupId = g.id; render(); };
+        card.querySelector('[data-a=dots]').onclick = (e) => {
+          e.stopPropagation();
+          const refs = g.items.map((item, index) => ({ tabId: tab.id, groupId: g.id, index }));
+          const options = [
+            ['▶ Tocar álbum inteiro', async () => {
+              if (!refs.length) return status('Este álbum está vazio.');
+              await window.adorador.command({ type: 'project', ...refs[0] });
+              if (refs.length > 1) await window.adorador.command({ type: 'queue-add', items: refs.slice(1) });
+              status(`▶ Tocando o álbum "${g.name}" inteiro.`);
+            }],
+            ['⏭ Enfileirar álbum inteiro', async () => {
+              if (!refs.length) return status('Este álbum está vazio.');
+              await window.adorador.command({ type: 'queue-add', items: refs });
+              status(`⏭ Álbum "${g.name}" na fila (${refs.length} itens).`);
+            }],
+            ['🔄 Atualizar álbum (vídeos novos)', () => updateAlbum(tab, g)],
+            ['📂 Abrir álbum', () => { activeGroupId = g.id; render(); }],
+          ];
+          if (editMode) {
+            options.push(
+              ['✎ Renomear álbum', async () => {
+                const name = await askText('Nome do álbum:', g.name);
+                if (!name || !name.trim()) return;
+                g.name = name.trim(); await save(); render();
+              }],
+              ['🧹 Limpar álbum (apagar os itens)', async () => {
+                if (!g.items.length) return status('Este álbum já está vazio.');
+                if (!confirm(`Apagar os ${g.items.length} itens do álbum "${g.name}"? O álbum continua existindo, vazio.`)) return;
+                g.items = []; g.cover = '';
+                await save(); render(); status(`Álbum "${g.name}" limpo.`);
+              }],
+              ['✕ Excluir álbum inteiro', async () => {
+                if (!confirm(`Excluir o álbum "${g.name}" e suas ${g.items.length} músicas?`)) return;
+                tab.groups = tab.groups.filter((x) => x.id !== g.id);
+                await save(); render(); status(`Álbum "${g.name}" excluído.`);
+              }],
+            );
+          }
+          openMenu(e.currentTarget, options);
+        };
         if (editMode) {
           card.querySelector('[data-a=rename]').onclick = async (e) => {
             e.stopPropagation();
@@ -283,7 +402,25 @@ function render() {
   $('#muteBtn').title = playback.muted ? 'Restaurar o som' : 'Silenciar';
   $('#nowPlaying').textContent =
     playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
+    playback.mode === 'bible' && playback.bible ? `📖 ${playback.bible.reference}` :
     playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
+
+  const queue = playback.queue || [];
+  const qbox = $('#queueList');
+  qbox.innerHTML = queue.length ? '' : '<p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p>';
+  queue.forEach((entry, i) => {
+    const row = document.createElement('div');
+    row.className = 'queueItem';
+    const label = document.createElement('span');
+    label.textContent = `${i + 1}. ${entry.item ? entry.item.title : 'Item'}`;
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.title = 'Tirar da fila';
+    del.onclick = () => window.adorador.command({ type: 'queue-remove', queueIndex: i });
+    row.append(label, del);
+    qbox.appendChild(row);
+  });
+  $('#queueTools').classList.toggle('hidden', !queue.length);
 }
 
 function renderYoutubeStatus(s) {
@@ -365,11 +502,12 @@ async function importPlaylist(asGroup) {
     let where;
     if (asGroup) {
       // Vídeos entram DENTRO do álbum novo; a raiz da aba mostra o cartão.
-      ({ added } = window.AdoradorGroups.importPlaylistAsGroup(tab, groupName, videos, uid));
+      ({ added } = window.AdoradorGroups.importPlaylistAsGroup(tab, groupName, videos, uid, url));
       activeGroupId = null;
       where = `no álbum "${groupName}"`;
     } else {
       added = window.AdoradorGroups.addVideos(targetList(), videos, uid);
+      if (activeGroup() && !activeGroup().sourceUrl) activeGroup().sourceUrl = url;
       where = activeGroup() ? `no álbum "${activeGroup().name}"` : `na aba "${tab.name}"`;
     }
     await save(); render();
@@ -438,4 +576,156 @@ $('#importConfig').onclick = async () => {
     status('✅ Configuração importada: suas abas agora são as do arquivo.');
   } catch (e) { status('❌ ' + e.message); }
 };
+// Atualizar álbum: reimporta a playlist de origem somando só os vídeos
+// novos (sem duplicar). Álbum antigo sem link guardado pede o link uma vez.
+async function updateAlbum(tab, group) {
+  let url = group.sourceUrl;
+  if (!url) {
+    url = await askText(`Cole o link da playlist de origem do álbum "${group.name}" (fica guardado para as próximas atualizações):`);
+    if (!url || !url.trim()) return;
+    url = url.trim();
+  }
+  status(`Atualizando o álbum "${group.name}"…`);
+  try {
+    const { videos, complete } = await window.adorador.importPlaylist(url);
+    const added = window.AdoradorGroups.addVideos(group.items, videos, uid);
+    group.sourceUrl = url;
+    if (!group.cover && group.items.length) {
+      group.cover = (group.items.find((i) => i.thumbnail) || {}).thumbnail || '';
+    }
+    await save(); render();
+    status(added
+      ? `✅ Álbum "${group.name}" atualizado: ${added} vídeo(s) novo(s) entraram (total ${group.items.length}).`
+      : `✅ Álbum "${group.name}" já estava atualizado: nenhum vídeo novo na playlist.`);
+    if (!complete) status('⚠️ O YouTube cortou a continuação da playlist; tente atualizar de novo para completar.');
+  } catch (e) { status('❌ ' + e.message); }
+}
+
+$('#clearLoose').onclick = async () => {
+  const tab = activeTab();
+  if (!tab.items.length) return status('Esta aba não tem itens soltos para limpar.');
+  if (!confirm(`Apagar os ${tab.items.length} itens soltos da aba "${tab.name}"? Os álbuns da aba ficam.`)) return;
+  tab.items = [];
+  await save(); render();
+  status(`Itens soltos da aba "${tab.name}" apagados.`);
+};
+$('#clearGroup').onclick = async () => {
+  const group = activeGroup();
+  if (!group) return;
+  if (!group.items.length) return status('Este álbum já está vazio.');
+  if (!confirm(`Apagar os ${group.items.length} itens do álbum "${group.name}"? O álbum continua existindo, vazio.`)) return;
+  group.items = []; group.cover = '';
+  await save(); render();
+  status(`Álbum "${group.name}" limpo.`);
+};
+$('#updateGroup').onclick = () => { const g = activeGroup(); if (g) updateAlbum(activeTab(), g); };
+$('#queueSkip').onclick = () => window.adorador.command({ type: 'next' });
+$('#queueClear').onclick = () => window.adorador.command({ type: 'queue-clear' });
+
+// ---- Bíblia no telão (só traduções de domínio público) ----
+let bibleBookData = null; // livro carregado { chapters: [{verses:[{number,text}]}] }
+
+function fillSelect(sel, values, selected) {
+  sel.innerHTML = '';
+  for (const [value, label] of values) {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = label;
+    if (String(value) === String(selected)) o.selected = true;
+    sel.appendChild(o);
+  }
+}
+
+async function loadBibleChapter() {
+  const translation = $('#bibleTranslation').value;
+  const code = $('#bibleBook').value;
+  const chapterNo = Number($('#bibleChapter').value);
+  $('#biblePreview').textContent = 'Carregando o texto…';
+  try {
+    bibleBookData = await window.adorador.bibleBook(translation, code);
+  } catch (e) {
+    $('#biblePreview').textContent = '❌ ' + e.message;
+    return;
+  }
+  const chapter = (bibleBookData.chapters || []).find((c) => c.number === chapterNo)
+    || bibleBookData.chapters[chapterNo - 1];
+  const verses = chapter ? chapter.verses : [];
+  const nums = verses.map((v) => [v.number, String(v.number)]);
+  fillSelect($('#bibleFrom'), nums, verses.length ? verses[0].number : '');
+  fillSelect($('#bibleTo'), nums, verses.length ? verses[0].number : '');
+  renderBiblePreview();
+}
+
+function bibleSelection() {
+  if (!bibleBookData) return null;
+  const book = window.AdoradorBible.bookByCode($('#bibleBook').value);
+  const chapterNo = Number($('#bibleChapter').value);
+  const chapter = (bibleBookData.chapters || []).find((c) => c.number === chapterNo)
+    || bibleBookData.chapters[chapterNo - 1];
+  if (!chapter) return null;
+  let from = Number($('#bibleFrom').value);
+  let to = Number($('#bibleTo').value);
+  if (to < from) [from, to] = [to, from];
+  const verses = chapter.verses.filter((v) => v.number >= from && v.number <= to);
+  const translation = window.AdoradorBible.TRANSLATIONS.find((t) => t.code === $('#bibleTranslation').value);
+  const reference = `${book.name} ${chapterNo}:${from}${to > from ? '-' + to : ''}`;
+  return { reference, verses, translation: translation ? translation.name : '' };
+}
+
+function renderBiblePreview() {
+  const sel = bibleSelection();
+  const box = $('#biblePreview');
+  if (!sel || !sel.verses.length) { box.textContent = 'Sem versículos aqui.'; return; }
+  box.innerHTML = '';
+  const h = document.createElement('p');
+  h.innerHTML = '<b></b>';
+  h.querySelector('b').textContent = sel.reference + ' — ' + sel.translation;
+  box.appendChild(h);
+  for (const v of sel.verses) {
+    const p = document.createElement('p');
+    p.textContent = `${v.number} ${v.text.trim()}`;
+    box.appendChild(p);
+  }
+}
+
+function projectBible() {
+  const sel = bibleSelection();
+  if (!sel || !sel.verses.length) return status('Escolha livro, capítulo e versículo primeiro.');
+  window.adorador.command({ type: 'bible', bible: sel });
+  status(`📖 Projetando ${sel.reference}.`);
+}
+
+function stepBibleVerse(delta) {
+  const from = $('#bibleFrom');
+  const idx = from.selectedIndex + delta;
+  if (idx < 0 || idx >= from.options.length) return status(delta > 0 ? 'Último versículo do capítulo.' : 'Primeiro versículo do capítulo.');
+  from.selectedIndex = idx;
+  $('#bibleTo').selectedIndex = idx;
+  renderBiblePreview();
+  projectBible();
+}
+
+function initBible() {
+  fillSelect($('#bibleTranslation'),
+    window.AdoradorBible.TRANSLATIONS.map((t) => [t.code, `${t.name} — ${t.license}`]), 'BLIVRE');
+  fillSelect($('#bibleBook'),
+    window.AdoradorBible.BOOKS.map((b) => [b.code, b.name]), 'JHN');
+  const fillChapters = () => {
+    const book = window.AdoradorBible.bookByCode($('#bibleBook').value);
+    fillSelect($('#bibleChapter'),
+      Array.from({ length: book.chapters }, (_, i) => [i + 1, 'Capítulo ' + (i + 1)]), 1);
+  };
+  fillChapters();
+  $('#bibleBook').onchange = () => { fillChapters(); loadBibleChapter(); };
+  $('#bibleChapter').onchange = loadBibleChapter;
+  $('#bibleTranslation').onchange = loadBibleChapter;
+  $('#bibleFrom').onchange = renderBiblePreview;
+  $('#bibleTo').onchange = renderBiblePreview;
+  $('#bibleProject').onclick = projectBible;
+  $('#bibleNext').onclick = () => stepBibleVerse(1);
+  $('#biblePrev').onclick = () => stepBibleVerse(-1);
+  loadBibleChapter();
+}
+
+
 init();
+initBible();

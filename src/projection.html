@@ -11,6 +11,11 @@
   .screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6vh 8vw;background:radial-gradient(circle at 50% 35%,#1e3a8a,#020617 75%)}
   .screen h1{font-size:7vw;margin:0 0 2vh}.screen p{font-size:3.2vw;line-height:1.35;margin:0;white-space:pre-wrap}
   #black{background:#000}
+  #bibleScreen{background:radial-gradient(circle at 50% 30%,#7c2d12,#1c0a00 78%)}
+  #bibleScreen h1{font-size:4.5vw;color:#fbbf24}
+  #bibleVerses{font-size:3.4vw;line-height:1.45;max-width:88vw}
+  #bibleVerses .n{color:#fbbf24;font-weight:800;font-size:.65em;vertical-align:super;margin-right:.25em}
+  #bibleTranslation{font-size:1.6vw;color:#d6c7b2;margin-top:3vh}
   #loading{background:rgba(2,6,23,.88)}
   #loading .spin{font-size:6vw;animation:pulse 1.2s ease-in-out infinite}
   @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
@@ -31,6 +36,11 @@
   <p id="loadingTitle" style="font-size:2.6vw"></p>
 </section>
 <section id="textScreen" class="screen hidden"><h1 id="textTitle"></h1><p id="textBody"></p></section>
+<section id="bibleScreen" class="screen hidden">
+  <h1 id="bibleRef"></h1>
+  <div id="bibleVerses"></div>
+  <p id="bibleTranslation"></p>
+</section>
 <section id="black" class="screen hidden"></section>
 <script src="projection.js"></script>
 </body>

@@ -46,11 +46,24 @@
   .hidden{display:none!important}
   .crumb{display:flex;align-items:center;gap:10px;margin-bottom:10px}
   .crumb h3{margin:0}
-  dialog{background:var(--panel);color:var(--text);border:1px solid var(--accent);border-radius:14px;padding:20px;min-width:min(420px,90vw);box-shadow:0 18px 50px rgba(0,0,0,.5)}
-  dialog::backdrop{background:rgba(0,0,0,.55)}
-  dialog h3{margin:0 0 12px}
-  dialog input,dialog textarea{width:100%;margin-bottom:14px}
-  dialog .actions{display:flex;gap:8px;justify-content:flex-end}
+  /* Janelinha própria (overlay): o <dialog> do Electron não deixava digitar. */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}
+  .overlay .box{background:var(--panel);color:var(--text);border:1px solid var(--accent);border-radius:14px;padding:20px;width:min(440px,92vw);box-shadow:0 18px 50px rgba(0,0,0,.5)}
+  .overlay h3{margin:0 0 12px}
+  .overlay input,.overlay textarea{width:100%;margin-bottom:8px}
+  .overlay .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+  .overlay .err{color:var(--danger);min-height:18px;font-size:13px;margin:0}
+  .menu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--accent);border-radius:12px;padding:6px;box-shadow:0 14px 40px rgba(0,0,0,.5);min-width:230px}
+  .menu button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:10px;border-radius:8px}
+  .menu button:hover{background:var(--panel2)}
+  .group{position:relative}
+  .group .dots{position:absolute;top:6px;right:6px;padding:2px 10px;font-size:18px;line-height:1.3;background:rgba(0,0,0,.55);color:#fff;border:0;border-radius:8px}
+  .queueItem{display:flex;gap:8px;align-items:center;background:var(--panel2);border-radius:8px;padding:7px 9px;margin-bottom:6px}
+  .queueItem span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+  .queueItem button{padding:1px 8px}
+  select{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:9px;font-size:14px;max-width:100%}
+  #biblePreview{background:var(--panel2);border-radius:10px;padding:12px;line-height:1.5;max-height:30vh;overflow:auto}
+  #biblePreview p{margin:0 0 6px}
   .volrow{display:flex;align-items:center;gap:8px}
   .volrow input{flex:1}
 </style>
@@ -86,10 +99,32 @@
         <button id="addText">Adicionar versículo/aviso</button>
         <button id="newGroup">+ Novo álbum</button>
       </div>
+      <div class="row">
+        <button id="clearLoose">🧹 Limpar itens soltos desta aba</button>
+        <button id="clearGroup" class="hidden">🧹 Limpar este álbum</button>
+        <button id="updateGroup" class="hidden">🔄 Atualizar este álbum</button>
+      </div>
       <p class="muted" id="editHint"></p>
     </div>
     <p id="status"></p>
     <div id="content"></div>
+    <hr>
+    <h3>📖 Bíblia no telão</h3>
+    <div class="row">
+      <select id="bibleTranslation" title="Tradução (só traduções livres de direitos)"></select>
+      <select id="bibleBook" title="Livro"></select>
+      <select id="bibleChapter" title="Capítulo"></select>
+    </div>
+    <div class="row">
+      <label class="muted">Versículo <select id="bibleFrom"></select></label>
+      <label class="muted">até <select id="bibleTo"></select></label>
+      <button id="bibleProject" class="primary">▶ Projetar</button>
+      <button id="biblePrev">⬅ Versículo anterior</button>
+      <button id="bibleNext">Próximo versículo ➡</button>
+    </div>
+    <div id="biblePreview" class="muted">Escolha o livro e o capítulo. Na primeira vez o texto do livro baixa da internet e fica guardado neste PC para usar sem internet depois.</div>
+    <p class="muted">Só traduções de domínio público, para qualquer igreja usar tranquilo:
+      Bíblia Livre e Almeida 1911 (fonte: repositório público Projeto-Euaggelion/biblia.data).</p>
   </section>
   <aside class="panel">
     <h3 style="margin-top:0">No ar</h3>
@@ -107,6 +142,14 @@
     <div class="volrow">
       <button id="muteBtn" title="Silenciar / restaurar o som">🔊 Som</button>
       <input id="volume" type="range" min="0" max="100" value="100">
+    </div>
+    <div id="queuePanel">
+      <h3>⏭ Fila de reprodução</h3>
+      <div id="queueList"><p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p></div>
+      <div class="row hidden" id="queueTools">
+        <button id="queueSkip" class="primary">Pular para o próximo ⏭</button>
+        <button id="queueClear">Limpar fila</button>
+      </div>
     </div>
     <div id="settingsPanel" class="hidden">
       <hr>
@@ -140,16 +183,31 @@
     <p id="remoteUrl" class="muted" style="text-align:center;word-break:break-all"></p>
   </aside>
 </main>
-<dialog id="askDialog">
-  <h3 id="askTitle"></h3>
-  <input id="askInput">
-  <textarea id="askText" rows="4" class="hidden"></textarea>
-  <div class="actions">
-    <button id="askCancel" type="button">Cancelar</button>
-    <button id="askOk" type="button" class="primary">OK</button>
+<div id="askDialog" class="overlay hidden">
+  <div class="box">
+    <h3 id="askTitle"></h3>
+    <input id="askInput" autocomplete="off">
+    <textarea id="askText" rows="4" class="hidden"></textarea>
+    <p class="err" id="askError"></p>
+    <div class="actions">
+      <button id="askCancel" type="button">Cancelar</button>
+      <button id="askOk" type="button" class="primary">OK</button>
+    </div>
   </div>
-</dialog>
+</div>
+<div id="choiceDialog" class="overlay hidden">
+  <div class="box">
+    <h3 id="choiceTitle"></h3>
+    <p class="muted" id="choiceText"></p>
+    <div class="actions">
+      <button id="choiceCancel" type="button">Cancelar</button>
+      <button id="choiceQueue" type="button">⏭ Tocar em seguida</button>
+      <button id="choiceNow" type="button" class="primary">▶ Tocar agora</button>
+    </div>
+  </div>
+</div>
 <script src="lib/groups.js"></script>
+<script src="lib/bible.js"></script>
 <script src="operator.js"></script>
 </body>
 </html>

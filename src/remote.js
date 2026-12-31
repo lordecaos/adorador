@@ -44,8 +44,28 @@ function render() {
   if (!s) return;
   const p = s.playback || {};
   document.querySelector('#muteBtn').textContent = p.muted ? '🔇 Mudo' : '🔊 Som';
+  const vol = document.querySelector('#volume');
+  if (typeof p.volume === 'number' && document.activeElement !== vol) {
+    vol.value = p.volume;
+    document.querySelector('#volumeVal').textContent = p.muted ? 'mudo' : String(p.volume);
+  }
+  const qbox = document.querySelector('#queueBox');
+  const queue = p.queue || [];
+  qbox.innerHTML = queue.length ? '<h2 style="font-size:18px">⏭ Fila (' + queue.length + ')</h2>' : '';
+  queue.forEach((entry, i) => {
+    const row = document.createElement('div');
+    row.className = 'queueItem';
+    const label = document.createElement('span');
+    label.textContent = (i + 1) + '. ' + (entry.item ? entry.item.title : 'Item');
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.onclick = () => send({ type: 'queue-remove', queueIndex: i });
+    row.append(label, del);
+    qbox.appendChild(row);
+  });
   document.querySelector('#now').textContent =
     p.mode === 'item' && p.item ? '▶ ' + p.item.title :
+    p.mode === 'bible' && p.bible ? '📖 ' + p.bible.reference :
     p.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
 
   const tabs = s.tabs && s.tabs.length ? s.tabs : (s.tab ? [{ ...s.tab, groups: [] }] : []);
@@ -76,6 +96,8 @@ function render() {
   box.innerHTML = '';
   const addItems = (entries, showOrigin) => {
     entries.slice(0, 200).forEach((e) => {
+      const row = document.createElement('div');
+      row.className = 'row';
       const b = document.createElement('button');
       const onAir = p.mode === 'item' && p.tabId === e.tabId &&
         (p.groupId || null) === (e.groupId || null) && p.index === e.index;
@@ -87,9 +109,19 @@ function render() {
         b.appendChild(small);
       }
       b.onclick = () => send({ type: 'project', tabId: e.tabId, groupId: e.groupId, index: e.index });
-      box.appendChild(b);
+      const q = document.createElement('button');
+      q.className = 'qbtn';
+      q.textContent = '⏭';
+      q.title = 'Tocar em seguida (fila)';
+      q.onclick = () => send({ type: 'queue-add', items: [{ tabId: e.tabId, groupId: e.groupId, index: e.index }] });
+      row.append(b, q);
+      box.appendChild(row);
     });
-    if (!entries.length) box.innerHTML = '<p class="muted">Nada encontrado.</p>';
+    // Sem itens soltos NÃO apaga a caixa: os cartões de álbuns já estão nela
+    // (era isso que fazia a aba Sábado abrir vazia no celular).
+    if (!entries.length && !box.children.length) {
+      box.innerHTML = '<p class="muted">Nada aqui ainda. Adicione conteúdo no computador, em ⚙ Configurações.</p>';
+    }
   };
 
   if (q) {
@@ -133,5 +165,9 @@ async function refresh() {
   }
 }
 document.querySelector('#search').addEventListener('input', render);
+document.querySelector('#volume').addEventListener('input', (e) => {
+  document.querySelector('#volumeVal').textContent = e.target.value;
+  send({ type: 'volume', value: Number(e.target.value) });
+});
 refresh();
 setInterval(refresh, 3000);

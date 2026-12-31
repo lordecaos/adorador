@@ -23,6 +23,13 @@
   .group b{display:block;margin-top:8px}
   .group small{color:#94a3b8}
   #search{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:1px solid #475569;background:#1e293b;color:#f1f5f9;font-size:16px}
+  .volrow{display:flex;align-items:center;gap:10px;margin:4px 0 14px}
+  .volrow input{flex:1;height:36px}
+  .row{display:flex;gap:8px}.row .item{flex:1}
+  .row .qbtn{flex:0 0 56px;margin-bottom:8px}
+  .queueItem{display:flex;gap:8px;align-items:center;background:#1e293b;border-radius:10px;padding:10px;margin-bottom:8px}
+  .queueItem span{flex:1;min-width:0}
+  .queueItem button{padding:6px 12px}
 </style>
 </head>
 <body>
@@ -38,6 +45,8 @@
   <button data-cmd="welcome">Boas-vindas</button>
   <button data-cmd="mute" id="muteBtn">🔊 Som</button>
 </div>
+<div class="volrow"><span>🔈 Volume</span><input id="volume" type="range" min="0" max="100" value="100"><span id="volumeVal">100</span></div>
+<div id="queueBox"></div>
 <input id="search" type="search" inputmode="search" placeholder="🔎 Buscar em tudo: nome, álbum ou número do hino">
 <div class="chips" id="tabs"></div>
 <h2 id="tabName" style="font-size:18px"></h2>

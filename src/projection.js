@@ -24,7 +24,7 @@ let desiredVolume = 100;   // volume definido no operador/celular
 let desiredMuted = false;
 
 const $ = (s) => document.querySelector(s);
-const SCREENS = ['#welcome', '#textScreen', '#black', '#loading'];
+const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen'];
 
 function show(id) {
   for (const el of SCREENS) $(el).classList.toggle('hidden', el !== id);
@@ -163,6 +163,26 @@ function apply(p) {
   syncVolume(p);
   if (p.mode === 'black') {
     clearWatchdog(); show('#black'); postToPlayer('pauseVideo'); return;
+  }
+  if (p.mode === 'bible' && p.bible) {
+    clearWatchdog();
+    $('#bibleRef').textContent = p.bible.reference || '';
+    const box = $('#bibleVerses');
+    box.innerHTML = '';
+    for (const v of p.bible.verses || []) {
+      const span = document.createElement('span');
+      const n = document.createElement('span');
+      n.className = 'n'; n.textContent = v.number;
+      span.append(n, document.createTextNode((v.text || '').trim() + ' '));
+      box.appendChild(span);
+    }
+    // Muitos versículos: fonte menor para caber no telão.
+    const total = (p.bible.verses || []).reduce((n, v) => n + (v.text || '').length, 0);
+    box.style.fontSize = total > 700 ? '2.2vw' : total > 350 ? '2.8vw' : '3.4vw';
+    $('#bibleTranslation').textContent = p.bible.translation || '';
+    show('#bibleScreen');
+    postToPlayer('pauseVideo');
+    return;
   }
   if (p.mode === 'welcome' || !p.item) {
     clearWatchdog(); show('#welcome'); postToPlayer('pauseVideo'); return;
