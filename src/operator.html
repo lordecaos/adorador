@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Adorador — Operador</title>
+<style>
+  :root{--bg:#0f172a;--panel:#1e293b;--panel2:#273449;--text:#f1f5f9;--muted:#94a3b8;--accent:#f59e0b;--ok:#22c55e;--danger:#ef4444}
+  body.light{--bg:#f8fafc;--panel:#ffffff;--panel2:#eef2f7;--text:#0f172a;--muted:#64748b}
+  *{box-sizing:border-box} body{margin:0;font-family:Segoe UI,system-ui,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);border-bottom:2px solid var(--accent)}
+  header h1{font-size:22px;margin:0} header .sp{flex:1}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:14px}
+  button:hover{border-color:var(--accent)} button.primary{background:var(--accent);color:#111827;border-color:var(--accent);font-weight:700}
+  input,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:9px;font-size:14px}
+  .tabs{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
+  .tab{padding:9px 16px;border-radius:10px 10px 0 0;background:var(--panel2);cursor:pointer;border:1px solid transparent}
+  .tab.active{background:var(--panel);border-color:var(--accent);font-weight:700}
+  main{display:grid;grid-template-columns:1fr 320px;gap:16px;padding:16px}
+  .panel{background:var(--panel);border-radius:12px;padding:14px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.row input{flex:1;min-width:180px}
+  .items{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto}
+  .item{display:flex;gap:10px;align-items:center;background:var(--panel2);border-radius:10px;padding:8px}
+  .item img{width:96px;height:54px;object-fit:cover;border-radius:6px;background:#000}
+  .item .t{flex:1;min-width:0}.item .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item small{color:var(--muted)} .item.onair{outline:2px solid var(--ok)}
+  .badge{background:var(--ok);color:#052e16;font-weight:800;border-radius:6px;padding:2px 7px;font-size:12px}
+  .controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .controls button{padding:12px 6px;font-size:15px}
+  #status{color:var(--muted);min-height:20px}
+  #qr{width:220px;height:220px;background:#fff;border-radius:10px;display:block;margin:8px auto}
+  .muted{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:26px">🔥</span><h1>Adorador</h1><span class="muted">Operador (controle)</span>
+  <span class="sp"></span>
+  <button id="themeBtn">☀️ Claro</button>
+  <button id="projectionBtn" class="primary">🖥️ Abrir projeção</button>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<main>
+  <section class="panel">
+    <div class="row">
+      <input id="search" placeholder="Buscar nesta aba por nome ou número do hino…">
+    </div>
+    <div class="row">
+      <input id="playlistUrl" placeholder="Cole o link da playlist do YouTube (ex.: hinário completo)">
+      <button id="importPlaylist" class="primary">Importar playlist</button>
+    </div>
+    <div class="row">
+      <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
+      <button id="importVideo">Adicionar vídeo</button>
+      <button id="addText">Adicionar versículo/aviso</button>
+    </div>
+    <p id="status"></p>
+    <div class="items" id="items"></div>
+  </section>
+  <aside class="panel">
+    <h3 style="margin-top:0">No ar</h3>
+    <p id="nowPlaying" class="muted">Nada projetando.</p>
+    <div class="controls">
+      <button data-cmd="prev">⏮ Anterior</button>
+      <button data-cmd="toggle" class="primary">⏯ Play/Pause</button>
+      <button data-cmd="next">Próximo ⏭</button>
+      <button data-seek="-10">⏪ 10s</button>
+      <button data-seek="10">10s ⏩</button>
+      <button data-cmd="welcome">Boas-vindas</button>
+      <button data-cmd="black">⬛ Tela preta</button>
+    </div>
+    <p class="muted">Volume <input id="volume" type="range" min="0" max="100" value="100" style="width:100%"></p>
+    <hr>
+    <h3>📱 Controlar pelo celular</h3>
+    <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>
+    <img id="qr" alt="QR Code do controle pelo celular">
+    <p id="remoteUrl" class="muted" style="text-align:center;word-break:break-all"></p>
+  </aside>
+</main>
+<script src="operator.js"></script>
+</body>
+</html>
