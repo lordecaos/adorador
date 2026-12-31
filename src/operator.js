@@ -50,10 +50,24 @@ function render() {
   const tab = activeTab();
   const box = $('#items');
   box.innerHTML = '';
-  const shown = tab.items
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !q || item.title.toLowerCase().includes(q))
-    .slice(0, 200);
+  let shown = tab.items.map((item, index) => ({ item, index }));
+  if (/^\d+$/.test(q)) {
+    // Busca por número do hino: 001 é o hino 1. Exato primeiro, depois os
+    // que começam com o número digitado, em ordem numérica crescente
+    // (digitar 1 -> 1, 10, 11, ..., 100, 111; não 100 antes do 1).
+    const wanted = String(parseInt(q, 10));
+    const hymnNumber = (title) => {
+      const m = String(title).match(/\d+/);
+      return m ? parseInt(m[0], 10) : null;
+    };
+    shown = shown
+      .map((e) => ({ ...e, num: hymnNumber(e.item.title) }))
+      .filter((e) => e.num !== null && String(e.num).startsWith(wanted))
+      .sort((a, b) => (b.num === Number(wanted)) - (a.num === Number(wanted)) || a.num - b.num);
+  } else if (q) {
+    shown = shown.filter(({ item }) => item.title.toLowerCase().includes(q));
+  }
+  shown = shown.slice(0, 200);
   if (!shown.length) box.innerHTML = '<p class="muted">Nenhum item aqui ainda. Importe uma playlist ou adicione um vídeo.</p>';
   for (const { item, index } of shown) {
     const el = document.createElement('div');

@@ -8,14 +8,34 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
+// Prioridade do IP que vai no QR Code: rede local da igreja primeiro.
+// IP 100.64.0.0/10 é do Tailscale (CGNAT) — o celular na LAN, sem
+// Tailscale, não alcança esse endereço e a página fica preta/carregando.
+function addressScore(ip) {
+  if (ip.startsWith('192.168.')) return 0;
+  if (ip.startsWith('10.')) return 1;
+  const m = ip.match(/^172\.(\d+)\./);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return 2;
+  const c = ip.match(/^100\.(\d+)\./);
+  if (c && Number(c[1]) >= 64 && Number(c[1]) <= 127) return 9; // Tailscale: último recurso
+  if (ip.startsWith('169.254.')) return 8; // link-local, sem rede de verdade
+  return 5;
+}
+
+function pickAddress(addresses) {
+  const list = (addresses || []).filter(Boolean);
+  if (!list.length) return '127.0.0.1';
+  return list.slice().sort((a, b) => addressScore(a) - addressScore(b))[0];
+}
+
 function lanAddress() {
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
+  const found = [];
+  for (const list of Object.values(os.networkInterfaces())) {
     for (const n of list || []) {
-      if (n.family === 'IPv4' && !n.internal) return n.address;
+      if (n.family === 'IPv4' && !n.internal) found.push(n.address);
     }
   }
-  return '127.0.0.1';
+  return pickAddress(found);
 }
 
 /**
@@ -24,13 +44,23 @@ function lanAddress() {
  * @param {(cmd: object) => void} hooks.onCommand  comando vindo do celular
  */
 function startRemoteServer(hooks, port = 4780) {
-  const page = () => fs.readFileSync(path.join(__dirname, '..', 'remote.html'), 'utf8');
-  const script = () => fs.readFileSync(path.join(__dirname, '..', 'remote.js'), 'utf8');
+  const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
-    if (url.pathname === '/' || url.pathname === '/index.html') return send(200, 'text/html; charset=utf-8', page());
-    if (url.pathname === '/remote.js') return send(200, 'text/javascript; charset=utf-8', script());
+    // A projeção também é servida por http://127.0.0.1: o YouTube recusa
+    // embed a partir de file:// (origem nula) e o vídeo fica preto.
+    const files = {
+      '/': ['remote.html', 'text/html; charset=utf-8'],
+      '/index.html': ['remote.html', 'text/html; charset=utf-8'],
+      '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
+      '/projection': ['projection.html', 'text/html; charset=utf-8'],
+      '/projection.js': ['projection.js', 'text/javascript; charset=utf-8'],
+    };
+    if (files[url.pathname]) {
+      try { return send(200, files[url.pathname][1], read(files[url.pathname][0])); }
+      catch (e) { return send(500, 'text/plain; charset=utf-8', 'erro ao ler arquivo: ' + e.message); }
+    }
     if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(hooks.getState()));
     if (url.pathname === '/api/command' && req.method === 'POST') {
       let body = '';
@@ -52,4 +82,4 @@ function startRemoteServer(hooks, port = 4780) {
   });
 }
 
-module.exports = { startRemoteServer, lanAddress };
+module.exports = { startRemoteServer, lanAddress, pickAddress };

@@ -11,6 +11,10 @@ const QRCode = require('qrcode');
 const yt = require('./lib/youtube');
 const { startRemoteServer } = require('./lib/remote-server');
 
+// A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
+// o autoplay com som e o vídeo fica parado/preto.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 let operatorWin = null;
 let projectionWin = null;
 let remoteInfo = null;
@@ -104,7 +108,13 @@ function createProjection() {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
-  projectionWin.loadFile(path.join(__dirname, 'projection.html'));
+  // Servida pelo servidor local (http://127.0.0.1): embed do YouTube não
+  // funciona a partir de file://. O preload continua valendo nessa página.
+  if (remoteInfo && !remoteInfo.error) {
+    projectionWin.loadURL(`http://127.0.0.1:${remoteInfo.port}/projection`);
+  } else {
+    projectionWin.loadFile(path.join(__dirname, 'projection.html'));
+  }
   projectionWin.setFullScreen(true);
   projectionWin.on('closed', () => { projectionWin = null; });
   return projectionWin;
