@@ -100,20 +100,26 @@ function openYoutubeLogin() {
 }
 
 // Estado compartilhado (o que está no ar e a fila da aba atual).
-let playback = { mode: 'welcome', item: null, next: null, tabId: null, index: -1, playing: false };
+let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false };
 let library = null; // { tabs: [...], theme: 'dark'|'light' }
 
 const dataFile = () => path.join(app.getPath('userData'), 'adorador.json');
 
 function defaultLibrary() {
-  const tab = (name) => ({ id: Math.random().toString(36).slice(2, 10), name, items: [] });
+  const tab = (name) => ({ id: Math.random().toString(36).slice(2, 10), name, items: [], groups: [] });
   return { theme: 'dark', settings: { adblock: true }, tabs: [tab('Hinário'), tab('Quarta'), tab('Quinta'), tab('Sábado')] };
 }
 
 function loadLibrary() {
   try {
     const raw = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
-    if (raw && Array.isArray(raw.tabs) && raw.tabs.length) return raw;
+    if (raw && Array.isArray(raw.tabs) && raw.tabs.length) {
+      for (const t of raw.tabs) {
+        if (!Array.isArray(t.items)) t.items = [];
+        if (!Array.isArray(t.groups)) t.groups = []; // biblioteca antiga, sem álbuns
+      }
+      return raw;
+    }
   } catch { /* primeira vez */ }
   return defaultLibrary();
 }
@@ -139,12 +145,21 @@ function currentTab() {
   return (library.tabs || []).find((t) => t.id === playback.tabId) || library.tabs[0];
 }
 
-function projectIndex(tabId, index) {
+// Lista atual: itens soltos da aba ou itens de um álbum (grupo) dela.
+function listFor(tabId, groupId) {
   const tab = library.tabs.find((t) => t.id === tabId);
-  if (!tab || !tab.items[index]) return playback;
+  if (!tab) return null;
+  if (!groupId) return tab.items;
+  const group = (tab.groups || []).find((g) => g.id === groupId);
+  return group ? group.items : null;
+}
+
+function projectIndex(tabId, groupId, index) {
+  const list = listFor(tabId, groupId);
+  if (!list || !list[index]) return playback;
   return setPlayback({
-    mode: 'item', tabId, index, item: tab.items[index],
-    next: tab.items[index + 1] || null, playing: true,
+    mode: 'item', tabId, groupId: groupId || null, index, item: list[index],
+    next: list[index + 1] || null, playing: true,
   });
 }
 
@@ -201,9 +216,9 @@ function handleCommand(cmd) {
     else if (type === 'volume') fallbackVideoJs(`v.volume = ${Math.min(1, Math.max(0, (Number(cmd.value) || 0) / 100))};`);
   }
   switch (type) {
-    case 'project': return projectIndex(cmd.tabId, cmd.index);
-    case 'next': return projectIndex(playback.tabId, playback.index + 1);
-    case 'prev': return projectIndex(playback.tabId, Math.max(0, playback.index - 1));
+    case 'project': return projectIndex(cmd.tabId, cmd.groupId || null, cmd.index);
+    case 'next': return projectIndex(playback.tabId, playback.groupId, playback.index + 1);
+    case 'prev': return projectIndex(playback.tabId, playback.groupId, Math.max(0, playback.index - 1));
     case 'play': return setPlayback({ playing: true });
     case 'pause': return setPlayback({ playing: false });
     case 'toggle': return setPlayback({ playing: !playback.playing });
@@ -251,11 +266,9 @@ function createProjection() {
 function sanitizeConfig(data) {
   if (!data || !Array.isArray(data.tabs) || !data.tabs.length) return null;
   const uid = () => Math.random().toString(36).slice(2, 10);
-  const tabs = [];
-  for (const t of data.tabs.slice(0, 50)) {
-    if (!t || typeof t.name !== 'string' || !Array.isArray(t.items)) continue;
+  const cleanItems = (raw) => {
     const items = [];
-    for (const i of t.items.slice(0, 5000)) {
+    for (const i of (Array.isArray(raw) ? raw : []).slice(0, 5000)) {
       if (!i || typeof i.title !== 'string') continue;
       if (i.type === 'text') {
         items.push({ id: uid(), type: 'text', title: i.title.slice(0, 200), text: String(i.text || '').slice(0, 2000) });
@@ -268,7 +281,23 @@ function sanitizeConfig(data) {
         });
       }
     }
-    tabs.push({ id: uid(), name: t.name.slice(0, 60) || 'Aba', items });
+    return items;
+  };
+  const tabs = [];
+  for (const t of data.tabs.slice(0, 50)) {
+    if (!t || typeof t.name !== 'string') continue;
+    const groups = [];
+    for (const g of (Array.isArray(t.groups) ? t.groups : []).slice(0, 200)) {
+      if (!g || typeof g.name !== 'string') continue;
+      const items = cleanItems(g.items);
+      groups.push({
+        id: uid(), name: g.name.slice(0, 80) || 'Álbum',
+        cover: typeof g.cover === 'string' && g.cover.startsWith('https://')
+          ? g.cover : ((items.find((i) => i.thumbnail) || {}).thumbnail || ''),
+        items,
+      });
+    }
+    tabs.push({ id: uid(), name: t.name.slice(0, 60) || 'Aba', items: cleanItems(t.items), groups });
   }
   if (!tabs.length) return null;
   return {
@@ -286,10 +315,20 @@ app.whenReady().then(async () => {
   try {
     remoteInfo = await startRemoteServer({
       getState: () => {
+        const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, thumbnail: i.thumbnail || '' }));
         const tab = currentTab();
         return {
           playback,
-          tab: tab ? { id: tab.id, name: tab.name, items: tab.items.map((i) => ({ title: i.title, type: i.type })) } : null,
+          // Compatível com controle antigo + navegação completa (abas/álbuns).
+          tab: tab ? { id: tab.id, name: tab.name, items: slim(tab.items) } : null,
+          tabs: library.tabs.map((t) => ({
+            id: t.id, name: t.name, items: slim(t.items),
+            groups: (t.groups || []).map((g) => ({
+              id: g.id, name: g.name,
+              cover: g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail || '',
+              items: slim(g.items),
+            })),
+          })),
         };
       },
       onCommand: (cmd) => handleCommand(cmd),
@@ -340,7 +379,7 @@ app.whenReady().then(async () => {
     });
     if (canceled || !filePath) return null;
     const data = {
-      app: 'adorador', kind: 'config', version: 1,
+      app: 'adorador', kind: 'config', version: 2,
       exportedAt: new Date().toISOString(),
       theme: library.theme, settings: library.settings || {},
       tabs: library.tabs,

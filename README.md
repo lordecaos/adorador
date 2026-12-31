@@ -13,14 +13,16 @@ Inspirado no Louvor JA, o Adorador usa vídeos do YouTube direto da internet, se
 
 ## Como usar
 
-- **Abas por culto** — Hinário, Quarta, Quinta, Sábado (crie com *+ Nova aba*, renomeie com ✎ e exclua com ✕, inclusive as padrão; tudo fica salvo no PC).
-- **Compartilhar configuração** — *Exportar minhas abas* gera um arquivo `adorador-config.json` (abas + links, sem login/senha) para mandar para outra igreja; *Importar configuração* lê o arquivo e substitui as abas atuais, com confirmação.
+- **Abas por culto** — Hinário, Quarta, Quinta, Sábado. O uso normal é limpo; toque em **⚙ Configurações** para entrar no modo edição (criar/renomear/excluir abas e álbuns, importar conteúdo) e de novo para concluir.
+- **Álbuns dentro da aba** — estilo Louvor JA: numa aba como *Louvor Jovem*, crie cartões de álbuns (ex.: Adoradores 1, 2, 5) importando a playlist como álbum ou criando um álbum vazio; toque no cartão para ver as músicas. Itens soltos continuam existindo ao lado dos álbuns.
+- **Busca global** — campo no topo procura em todas as abas e álbuns (nome, álbum ou número do hino), mostrando de onde veio cada resultado.
+- **Compartilhar configuração** — em ⚙ Configurações, *Exportar minhas abas* gera um arquivo `adorador-config.json` (abas, álbuns e links, sem login/senha) para mandar para outra igreja; *Importar configuração* lê o arquivo e substitui as abas atuais, com confirmação.
 - **Projeção automática** — clicou num hino (operador ou celular) sem a projeção aberta, ela abre sozinha e já toca. Se o player embutido não tocar, a projeção mostra o motivo e abre o vídeo pela página do YouTube (plano B).
 - **Importar playlist do YouTube** — cole o link da playlist (ex.: hinário completo) e clique em *Importar playlist*. Entram todos os vídeos, com capa; busque pelo nome ou número do hino.
 - **Vídeo avulso e texto** — adicione um vídeo por link ou um versículo/aviso em texto grande.
 - **Projeção** — botão *Abrir projeção*: abre em tela cheia no segundo monitor/projetor, só com o vídeo. O som sai pelo PC.
 - **Operador separado** — play/pause, voltar/avançar 10s, próximo/anterior, volume, tela preta e boas-vindas, sem menus na projeção. O próximo item fica pré-carregado.
-- **Controle pelo celular** — com celular e PC na mesma rede Wi-Fi, escaneie o QR Code da tela do operador.
+- **Controle pelo celular** — com celular e PC na mesma rede Wi-Fi, escaneie o QR Code da tela do operador; dá para trocar de aba, abrir álbuns e buscar em tudo pelo celular.
 - **Modo claro/escuro** — botão no topo; a escolha fica lembrada.
 - **YouTube Premium** — botão *Entrar no YouTube (Premium)* na tela do operador: o login é feito numa janela do próprio programa e fica salvo naquele PC; com Premium, a projeção toca sem anúncios. *Sair da conta* desconecta.
 - **Bloqueio de anúncios** — interruptor na tela do operador (ligado por padrão), com listas tipo Brave/uBlock. Ajuda bastante, mas não garante tirar todos os anúncios do YouTube; se algum vídeo não tocar, desligue e tente de novo.

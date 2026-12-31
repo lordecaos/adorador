@@ -7,13 +7,15 @@
   :root{--bg:#0f172a;--panel:#1e293b;--panel2:#273449;--text:#f1f5f9;--muted:#94a3b8;--accent:#f59e0b;--ok:#22c55e;--danger:#ef4444}
   body.light{--bg:#f8fafc;--panel:#ffffff;--panel2:#eef2f7;--text:#0f172a;--muted:#64748b}
   *{box-sizing:border-box} body{margin:0;font-family:Segoe UI,system-ui,sans-serif;background:var(--bg);color:var(--text)}
-  header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);border-bottom:2px solid var(--accent)}
+  header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);border-bottom:2px solid var(--accent);flex-wrap:wrap}
   header h1{font-size:22px;margin:0} header .sp{flex:1}
+  #globalSearch{min-width:260px;flex:0 1 380px}
   button{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:14px}
   button:hover{border-color:var(--accent)} button.primary{background:var(--accent);color:#111827;border-color:var(--accent);font-weight:700}
+  button.editing{background:var(--ok);color:#052e16;border-color:var(--ok);font-weight:700}
   input,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:9px;font-size:14px}
-  .tabs{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
-  .tab{padding:9px 10px 9px 16px;border-radius:10px 10px 0 0;background:var(--panel2);cursor:pointer;border:1px solid transparent;display:flex;align-items:center;gap:6px}
+  .tabs{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap;align-items:center}
+  .tab{padding:9px 16px;border-radius:10px 10px 0 0;background:var(--panel2);cursor:pointer;border:1px solid transparent;display:flex;align-items:center;gap:6px}
   .tab button{padding:1px 7px;border-radius:6px;font-size:12px;line-height:1.5}
   .tab .del:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
   .tab.active{background:var(--panel);border-color:var(--accent);font-weight:700}
@@ -26,37 +28,61 @@
   .item .t{flex:1;min-width:0}.item .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .item small{color:var(--muted)} .item.onair{outline:2px solid var(--ok)}
   .badge{background:var(--ok);color:#052e16;font-weight:800;border-radius:6px;padding:2px 7px;font-size:12px}
+  .origin{background:var(--panel);color:var(--muted);border:1px solid var(--muted);border-radius:6px;padding:2px 7px;font-size:12px;white-space:nowrap}
+  .groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:14px}
+  .group{background:var(--panel2);border:1px solid transparent;border-radius:12px;padding:10px;cursor:pointer;text-align:left}
+  .group:hover{border-color:var(--accent)}
+  .group img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000;display:block}
+  .group .cover{width:100%;aspect-ratio:16/9;border-radius:8px;background:#000;display:flex;align-items:center;justify-content:center;font-size:40px}
+  .group b{display:block;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .group small{color:var(--muted)}
+  .group .tools{display:flex;gap:6px;margin-top:8px}
+  .group .tools button{padding:2px 8px;font-size:12px}
   .controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
   .controls button{padding:12px 6px;font-size:15px}
   #status{color:var(--muted);min-height:20px}
   #qr{width:220px;height:220px;background:#fff;border-radius:10px;display:block;margin:8px auto}
   .muted{color:var(--muted);font-size:13px}
+  .hidden{display:none!important}
+  .crumb{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .crumb h3{margin:0}
 </style>
 </head>
 <body>
 <header>
   <span style="font-size:26px">🔥</span><h1>Adorador</h1><span class="muted">Operador (controle)</span>
+  <input id="globalSearch" placeholder="🔎 Buscar em tudo: nome, álbum ou número do hino…">
   <span class="sp"></span>
+  <button id="settingsBtn" title="Editar abas, álbuns e compartilhar configuração">⚙ Configurações</button>
   <button id="themeBtn">☀️ Claro</button>
   <button id="projectionBtn" class="primary">🖥️ Abrir projeção</button>
 </header>
 <nav class="tabs" id="tabs"></nav>
 <main>
   <section class="panel">
-    <div class="row">
-      <input id="search" placeholder="Buscar nesta aba por nome ou número do hino…">
+    <div class="crumb hidden" id="crumb">
+      <button id="backBtn">⬅ Voltar</button>
+      <h3 id="crumbTitle"></h3>
     </div>
     <div class="row">
-      <input id="playlistUrl" placeholder="Cole o link da playlist do YouTube (ex.: hinário completo)">
-      <button id="importPlaylist" class="primary">Importar playlist</button>
+      <input id="search" placeholder="Buscar aqui por nome ou número do hino…">
     </div>
-    <div class="row">
-      <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
-      <button id="importVideo">Adicionar vídeo</button>
-      <button id="addText">Adicionar versículo/aviso</button>
+    <div id="editTools" class="hidden">
+      <div class="row">
+        <input id="playlistUrl" placeholder="Cole o link da playlist do YouTube (ex.: hinário ou um álbum)">
+        <button id="importPlaylist" class="primary">Importar playlist</button>
+        <button id="importAsGroup">Importar como álbum</button>
+      </div>
+      <div class="row">
+        <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
+        <button id="importVideo">Adicionar vídeo</button>
+        <button id="addText">Adicionar versículo/aviso</button>
+        <button id="newGroup">+ Novo álbum</button>
+      </div>
+      <p class="muted" id="editHint"></p>
     </div>
     <p id="status"></p>
-    <div class="items" id="items"></div>
+    <div id="content"></div>
   </section>
   <aside class="panel">
     <h3 style="margin-top:0">No ar</h3>
@@ -71,6 +97,18 @@
       <button data-cmd="black">⬛ Tela preta</button>
     </div>
     <p class="muted">Volume <input id="volume" type="range" min="0" max="100" value="100" style="width:100%"></p>
+    <div id="settingsPanel" class="hidden">
+      <hr>
+      <h3>💾 Compartilhar minhas abas</h3>
+      <p class="muted">Exporte um arquivo com suas abas, álbuns e os links dos vídeos para
+        mandar para outra igreja usar igual. Não vai login nem senha no arquivo.</p>
+      <div class="row">
+        <button id="exportConfig" class="primary">Exportar minhas abas</button>
+        <button id="importConfig">Importar configuração</button>
+      </div>
+      <p class="muted">Modo edição ligado: renomear/excluir abas e álbuns, criar aba/álbum
+        e importar conteúdo. Toque em ⚙ Configurações de novo para voltar ao uso normal.</p>
+    </div>
     <hr>
     <h3>▶️ YouTube Premium e anúncios</h3>
     <p class="muted" id="ytStatus">Conferindo a conta do YouTube…</p>
@@ -84,14 +122,6 @@
       (listas tipo Brave/uBlock)</label><br>
       Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
       Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
-    <hr>
-    <h3>💾 Compartilhar minhas abas</h3>
-    <p class="muted">Exporte um arquivo com suas abas e os links dos vídeos para
-      mandar para outra igreja usar igual. Não vai login nem senha no arquivo.</p>
-    <div class="row">
-      <button id="exportConfig" class="primary">Exportar minhas abas</button>
-      <button id="importConfig">Importar configuração</button>
-    </div>
     <hr>
     <h3>📱 Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>

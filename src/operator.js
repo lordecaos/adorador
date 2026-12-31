@@ -2,121 +2,244 @@
 const $ = (s) => document.querySelector(s);
 let library = null;
 let activeTabId = null;
-let playback = { mode: 'welcome', item: null, tabId: null, index: -1 };
+let activeGroupId = null; // null = raiz da aba (cartões de álbuns + itens soltos)
+let editMode = false;
+let playback = { mode: 'welcome', item: null, tabId: null, groupId: null, index: -1 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const activeTab = () => library.tabs.find((t) => t.id === activeTabId) || library.tabs[0];
+const activeGroup = () => {
+  const tab = activeTab();
+  return (tab.groups || []).find((g) => g.id === activeGroupId) || null;
+};
 const status = (msg) => { $('#status').textContent = msg; };
+const tabCount = (tab) => tab.items.length + (tab.groups || []).reduce((n, g) => n + g.items.length, 0);
 
 async function save() { library = await window.adorador.saveLibrary(library); }
+
+// Busca: número puro usa a regra do hino (001 = 1, exato primeiro, depois
+// os que começam com o número, em ordem crescente); texto procura no título
+// e também no nome da aba/álbum (para "Adoradores" achar o álbum inteiro).
+function filterEntries(entries, q) {
+  if (!q) return entries;
+  if (/^\d+$/.test(q)) {
+    const wanted = String(parseInt(q, 10));
+    return entries
+      .map((e) => {
+        const m = String(e.item.title).match(/\d+/);
+        return { ...e, num: m ? parseInt(m[0], 10) : null };
+      })
+      .filter((e) => e.num !== null && String(e.num).startsWith(wanted))
+      .sort((a, b) => (b.num === Number(wanted)) - (a.num === Number(wanted)) || a.num - b.num);
+  }
+  return entries.filter((e) =>
+    e.item.title.toLowerCase().includes(q) ||
+    (e.origin || '').toLowerCase().includes(q));
+}
+
+// Todas as entradas de uma aba (itens soltos + itens dos álbuns), com origem.
+function tabEntries(tab) {
+  const out = tab.items.map((item, index) => ({
+    item, index, tabId: tab.id, groupId: null, origin: tab.name, list: tab.items,
+  }));
+  for (const g of tab.groups || []) {
+    g.items.forEach((item, index) => out.push({
+      item, index, tabId: tab.id, groupId: g.id, origin: `${tab.name} › ${g.name}`, list: g.items,
+    }));
+  }
+  return out;
+}
+const allEntries = () => library.tabs.flatMap(tabEntries);
+
+function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
+  const { item, index, tabId, groupId, list } = entry;
+  const el = document.createElement('div');
+  const onAir = playback.mode === 'item' && playback.tabId === tabId &&
+    (playback.groupId || null) === (groupId || null) && playback.index === index;
+  el.className = 'item' + (onAir ? ' onair' : '');
+  el.innerHTML = `
+    ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : '<div style="width:96px;text-align:center;font-size:28px">📖</div>'}
+    <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : (item.duration || 'Vídeo do YouTube')}</small></div>
+    ${showOrigin ? '<span class="origin"></span>' : ''}
+    ${onAir ? '<span class="badge">NO AR</span>' : ''}
+    ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover">🗑</button>' : ''}
+    <button data-a="play" class="primary">▶ Projetar</button>`;
+  el.querySelector('b').textContent = item.title;
+  if (showOrigin) el.querySelector('.origin').textContent = entry.origin;
+  el.querySelector('[data-a=play]').onclick = () =>
+    window.adorador.command({ type: 'project', tabId, groupId, index });
+  if (reorder && editMode) {
+    el.querySelector('[data-a=del]').onclick = async () => {
+      if (!confirm(`Remover "${item.title}"?`)) return;
+      list.splice(index, 1); await save(); render();
+    };
+    el.querySelector('[data-a=up]').onclick = async () => {
+      if (index === 0) return;
+      [list[index - 1], list[index]] = [list[index], list[index - 1]];
+      await save(); render();
+    };
+    el.querySelector('[data-a=down]').onclick = async () => {
+      if (index >= list.length - 1) return;
+      [list[index + 1], list[index]] = [list[index], list[index + 1]];
+      await save(); render();
+    };
+  }
+  return el;
+}
+
+function renderItems(box, entries, opts) {
+  const list = document.createElement('div');
+  list.className = 'items';
+  const shown = entries.slice(0, 200);
+  if (!shown.length) {
+    list.innerHTML = '<p class="muted">Nada aqui ainda.' +
+      (editMode ? ' Importe uma playlist ou adicione um vídeo.' : ' Toque em ⚙ Configurações para adicionar conteúdo.') + '</p>';
+  }
+  for (const e of shown) list.appendChild(itemElement(e, opts));
+  if (entries.length > shown.length) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = `Mostrando ${shown.length} de ${entries.length}. Use a busca para achar os demais pelo nome ou número.`;
+    list.appendChild(p);
+  }
+  box.appendChild(list);
+}
 
 function render() {
   document.body.classList.toggle('light', library.theme === 'light');
   $('#themeBtn').textContent = library.theme === 'light' ? '🌙 Escuro' : '☀️ Claro';
+  $('#settingsBtn').classList.toggle('editing', editMode);
+  $('#settingsBtn').textContent = editMode ? '✔ Concluir edição' : '⚙ Configurações';
+  $('#editTools').classList.toggle('hidden', !editMode);
+  $('#settingsPanel').classList.toggle('hidden', !editMode);
+
   const tabs = $('#tabs');
   tabs.innerHTML = '';
   for (const tab of library.tabs) {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
     const label = document.createElement('span');
-    label.textContent = `${tab.name} (${tab.items.length})`;
+    label.textContent = `${tab.name} (${tabCount(tab)})`;
     el.appendChild(label);
-    const rename = document.createElement('button');
-    rename.textContent = '✎';
-    rename.title = `Renomear a aba "${tab.name}"`;
-    rename.onclick = async (e) => {
-      e.stopPropagation();
-      const name = prompt('Nome da aba:', tab.name);
-      if (!name || !name.trim()) return;
-      tab.name = name.trim();
-      await save(); render();
-    };
-    el.appendChild(rename);
-    const del = document.createElement('button');
-    del.className = 'del';
-    del.textContent = '✕';
-    del.title = `Excluir a aba "${tab.name}"`;
-    del.onclick = async (e) => {
-      e.stopPropagation();
-      if (library.tabs.length === 1) return alert('Precisa existir pelo menos uma aba.');
-      if (!confirm(`Excluir a aba "${tab.name}" e seus ${tab.items.length} itens?\n\nDica: exporte suas abas antes se quiser guardar uma cópia.`)) return;
-      library.tabs = library.tabs.filter((t) => t.id !== tab.id);
-      if (activeTabId === tab.id) activeTabId = library.tabs[0].id;
-      await save(); render();
-      status(`Aba "${tab.name}" excluída.`);
-    };
-    el.appendChild(del);
-    el.title = 'Clique para abrir · ✎ renomeia · ✕ exclui';
-    el.onclick = () => { activeTabId = tab.id; render(); };
+    if (editMode) {
+      const rename = document.createElement('button');
+      rename.textContent = '✎';
+      rename.title = `Renomear a aba "${tab.name}"`;
+      rename.onclick = async (e) => {
+        e.stopPropagation();
+        const name = prompt('Nome da aba:', tab.name);
+        if (!name || !name.trim()) return;
+        tab.name = name.trim();
+        await save(); render();
+      };
+      el.appendChild(rename);
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '✕';
+      del.title = `Excluir a aba "${tab.name}"`;
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (library.tabs.length === 1) return alert('Precisa existir pelo menos uma aba.');
+        if (!confirm(`Excluir a aba "${tab.name}" e seus ${tabCount(tab)} itens?\n\nDica: exporte suas abas antes se quiser guardar uma cópia.`)) return;
+        library.tabs = library.tabs.filter((t) => t.id !== tab.id);
+        if (activeTabId === tab.id) { activeTabId = library.tabs[0].id; activeGroupId = null; }
+        await save(); render();
+        status(`Aba "${tab.name}" excluída.`);
+      };
+      el.appendChild(del);
+    }
+    el.onclick = () => { activeTabId = tab.id; activeGroupId = null; render(); };
     tabs.appendChild(el);
   }
-  const add = document.createElement('button');
-  add.textContent = '+ Nova aba';
-  add.onclick = async () => {
-    const name = prompt('Nome da nova aba (ex.: Jovens):');
-    if (!name || !name.trim()) return;
-    const tab = { id: uid(), name: name.trim(), items: [] };
-    library.tabs.push(tab); activeTabId = tab.id;
-    await save(); render();
-  };
-  tabs.appendChild(add);
+  if (editMode) {
+    const add = document.createElement('button');
+    add.textContent = '+ Nova aba';
+    add.onclick = async () => {
+      const name = prompt('Nome da nova aba (ex.: Louvor Jovem):');
+      if (!name || !name.trim()) return;
+      const tab = { id: uid(), name: name.trim(), items: [], groups: [] };
+      library.tabs.push(tab); activeTabId = tab.id; activeGroupId = null;
+      await save(); render();
+    };
+    tabs.appendChild(add);
+  }
 
-  const q = $('#search').value.trim().toLowerCase();
   const tab = activeTab();
-  const box = $('#items');
+  const group = activeGroup();
+  if (activeGroupId && !group) activeGroupId = null;
+  $('#crumb').classList.toggle('hidden', !group);
+  if (group) $('#crumbTitle').textContent = `${tab.name} › ${group.name} (${group.items.length})`;
+  $('#newGroup').classList.toggle('hidden', !!group);
+  $('#importAsGroup').classList.toggle('hidden', !!group);
+  $('#editHint').textContent = group
+    ? `Importar/adicionar agora entra dentro do álbum "${group.name}".`
+    : 'Importar playlist entra como itens soltos nesta aba; "Importar como álbum" cria um cartão (ex.: Adoradores 1) com as músicas dentro.';
+
+  const box = $('#content');
   box.innerHTML = '';
-  let shown = tab.items.map((item, index) => ({ item, index }));
-  if (/^\d+$/.test(q)) {
-    // Busca por número do hino: 001 é o hino 1. Exato primeiro, depois os
-    // que começam com o número digitado, em ordem numérica crescente
-    // (digitar 1 -> 1, 10, 11, ..., 100, 111; não 100 antes do 1).
-    const wanted = String(parseInt(q, 10));
-    const hymnNumber = (title) => {
-      const m = String(title).match(/\d+/);
-      return m ? parseInt(m[0], 10) : null;
-    };
-    shown = shown
-      .map((e) => ({ ...e, num: hymnNumber(e.item.title) }))
-      .filter((e) => e.num !== null && String(e.num).startsWith(wanted))
-      .sort((a, b) => (b.num === Number(wanted)) - (a.num === Number(wanted)) || a.num - b.num);
+  const globalQ = $('#globalSearch').value.trim().toLowerCase();
+  const q = $('#search').value.trim().toLowerCase();
+
+  if (globalQ) {
+    const h = document.createElement('h3');
+    h.textContent = '🔎 Resultados em todas as abas';
+    box.appendChild(h);
+    renderItems(box, filterEntries(allEntries(), globalQ), { showOrigin: true });
+  } else if (group) {
+    const entries = group.items.map((item, index) => ({
+      item, index, tabId: tab.id, groupId: group.id, origin: `${tab.name} › ${group.name}`, list: group.items,
+    }));
+    renderItems(box, filterEntries(entries, q), { reorder: !q });
   } else if (q) {
-    shown = shown.filter(({ item }) => item.title.toLowerCase().includes(q));
+    // Busca dentro da aba alcança itens soltos e álbuns, mostrando a origem.
+    renderItems(box, filterEntries(tabEntries(tab), q), { showOrigin: true });
+  } else {
+    if ((tab.groups || []).length) {
+      const grid = document.createElement('div');
+      grid.className = 'groups';
+      for (const g of tab.groups) {
+        const cover = g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail;
+        const card = document.createElement('div');
+        card.className = 'group';
+        card.innerHTML = `
+          ${cover ? `<img src="${cover}" alt="">` : '<div class="cover">💿</div>'}
+          <b></b><small>${g.items.length} item(ns) — toque para abrir</small>
+          ${editMode ? '<div class="tools"><button data-a="rename">✎ Renomear</button><button data-a="del">✕ Excluir</button></div>' : ''}`;
+        card.querySelector('b').textContent = g.name;
+        card.onclick = () => { activeGroupId = g.id; render(); };
+        if (editMode) {
+          card.querySelector('[data-a=rename]').onclick = async (e) => {
+            e.stopPropagation();
+            const name = prompt('Nome do álbum:', g.name);
+            if (!name || !name.trim()) return;
+            g.name = name.trim();
+            await save(); render();
+          };
+          card.querySelector('[data-a=del]').onclick = async (e) => {
+            e.stopPropagation();
+            if (!confirm(`Excluir o álbum "${g.name}" e suas ${g.items.length} músicas?`)) return;
+            tab.groups = tab.groups.filter((x) => x.id !== g.id);
+            await save(); render();
+            status(`Álbum "${g.name}" excluído.`);
+          };
+        }
+        grid.appendChild(card);
+      }
+      box.appendChild(grid);
+    }
+    if (tab.items.length || !(tab.groups || []).length) {
+      if ((tab.groups || []).length && tab.items.length) {
+        const h = document.createElement('h3');
+        h.textContent = 'Itens soltos';
+        box.appendChild(h);
+      }
+      const entries = tab.items.map((item, index) => ({
+        item, index, tabId: tab.id, groupId: null, origin: tab.name, list: tab.items,
+      }));
+      renderItems(box, entries, { reorder: true });
+    }
   }
-  shown = shown.slice(0, 200);
-  if (!shown.length) box.innerHTML = '<p class="muted">Nenhum item aqui ainda. Importe uma playlist ou adicione um vídeo.</p>';
-  for (const { item, index } of shown) {
-    const el = document.createElement('div');
-    const onAir = playback.tabId === tab.id && playback.index === index && playback.mode === 'item';
-    el.className = 'item' + (onAir ? ' onair' : '');
-    el.innerHTML = `
-      ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : '<div style="width:96px;text-align:center;font-size:28px">📖</div>'}
-      <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : (item.duration || 'Vídeo do YouTube')}</small></div>
-      ${onAir ? '<span class="badge">NO AR</span>' : ''}
-      <button data-a="up" title="Subir">↑</button>
-      <button data-a="down" title="Descer">↓</button>
-      <button data-a="del" title="Remover">🗑</button>
-      <button data-a="play" class="primary">▶ Projetar</button>`;
-    el.querySelector('b').textContent = item.title;
-    el.querySelector('[data-a=play]').onclick = () => window.adorador.command({ type: 'project', tabId: tab.id, index });
-    el.querySelector('[data-a=del]').onclick = async () => { tab.items.splice(index, 1); await save(); render(); };
-    el.querySelector('[data-a=up]').onclick = async () => {
-      if (index === 0) return;
-      [tab.items[index - 1], tab.items[index]] = [tab.items[index], tab.items[index - 1]];
-      await save(); render();
-    };
-    el.querySelector('[data-a=down]').onclick = async () => {
-      if (index >= tab.items.length - 1) return;
-      [tab.items[index + 1], tab.items[index]] = [tab.items[index], tab.items[index + 1]];
-      await save(); render();
-    };
-    box.appendChild(el);
-  }
-  if (tab.items.length > shown.length && !q) {
-    const p = document.createElement('p');
-    p.className = 'muted';
-    p.textContent = `Mostrando ${shown.length} de ${tab.items.length}. Use a busca para achar os demais pelo nome ou número.`;
-    box.appendChild(p);
-  }
+
   $('#nowPlaying').textContent =
     playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
     playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
@@ -133,6 +256,7 @@ function renderYoutubeStatus(s) {
 async function init() {
   library = await window.adorador.getLibrary();
   if (!library.settings) library.settings = { adblock: true };
+  for (const t of library.tabs) if (!Array.isArray(t.groups)) t.groups = [];
   renderYoutubeStatus(await window.adorador.youtubeStatus());
   window.adorador.onYoutubeStatus(renderYoutubeStatus);
   activeTabId = library.tabs[0].id;
@@ -144,6 +268,15 @@ async function init() {
 }
 
 $('#search').addEventListener('input', render);
+$('#globalSearch').addEventListener('input', render);
+$('#backBtn').onclick = () => { activeGroupId = null; render(); };
+$('#settingsBtn').onclick = () => {
+  editMode = !editMode;
+  render();
+  status(editMode
+    ? 'Modo edição: renomear/excluir abas e álbuns, criar e importar conteúdo, exportar/importar.'
+    : '');
+};
 $('#themeBtn').onclick = async () => {
   library.theme = library.theme === 'light' ? 'dark' : 'light';
   await save(); render();
@@ -170,34 +303,66 @@ document.querySelectorAll('[data-seek]').forEach((b) => {
 });
 $('#volume').addEventListener('input', (e) => window.adorador.command({ type: 'volume', value: Number(e.target.value) }));
 
-$('#importPlaylist').onclick = async () => {
+// Lista onde o conteúdo novo entra: álbum aberto ou itens soltos da aba.
+const targetList = () => (activeGroup() ? activeGroup().items : activeTab().items);
+
+async function importPlaylist(asGroup) {
   const url = $('#playlistUrl').value.trim();
   if (!url) return status('Cole primeiro o link da playlist.');
+  let groupName = null;
+  if (asGroup) {
+    groupName = prompt('Nome do álbum (ex.: Adoradores 1):');
+    if (!groupName || !groupName.trim()) return;
+    groupName = groupName.trim();
+  }
   status('Importando playlist…');
   try {
     const { videos, complete } = await window.adorador.importPlaylist(url);
     const tab = activeTab();
-    const known = new Set(tab.items.filter((i) => i.videoId).map((i) => i.videoId));
+    let list;
+    let where;
+    if (asGroup) {
+      const g = { id: uid(), name: groupName, cover: (videos[0] || {}).thumbnail || '', items: [] };
+      tab.groups.push(g);
+      list = g.items;
+      where = `no álbum "${groupName}"`;
+    } else {
+      list = targetList();
+      where = activeGroup() ? `no álbum "${activeGroup().name}"` : `na aba "${tab.name}"`;
+    }
+    const known = new Set(list.filter((i) => i.videoId).map((i) => i.videoId));
     let added = 0;
     for (const v of videos) {
       if (known.has(v.videoId)) continue;
-      tab.items.push({ id: uid(), type: 'video', ...v });
+      list.push({ id: uid(), type: 'video', ...v });
       added++;
     }
     await save(); render();
     status(complete
-      ? `✅ Playlist importada: ${videos.length} vídeos (${added} novos nesta aba).`
-      : `⚠️ Importei ${videos.length} vídeos, mas o YouTube cortou a continuação. Tente importar de novo para completar.`);
+      ? `✅ Playlist importada ${where}: ${videos.length} vídeos (${added} novos).`
+      : `⚠️ Importei ${videos.length} vídeos ${where}, mas o YouTube cortou a continuação. Tente importar de novo para completar.`);
   } catch (e) { status('❌ ' + e.message); }
-};
+}
+$('#importPlaylist').onclick = () => importPlaylist(false);
+$('#importAsGroup').onclick = () => importPlaylist(true);
 window.adorador.onImportProgress((n) => status(`Importando playlist… ${n} vídeos até agora`));
+
+$('#newGroup').onclick = async () => {
+  const name = prompt('Nome do novo álbum (ex.: Adoradores 2):');
+  if (!name || !name.trim()) return;
+  const g = { id: uid(), name: name.trim(), cover: '', items: [] };
+  activeTab().groups.push(g);
+  activeGroupId = g.id;
+  await save(); render();
+  status(`Álbum "${g.name}" criado. Importe uma playlist ou adicione vídeos dentro dele.`);
+};
 
 $('#importVideo').onclick = async () => {
   const url = $('#videoUrl').value.trim();
   if (!url) return status('Cole primeiro o link do vídeo.');
   try {
     const v = await window.adorador.importVideo(url);
-    activeTab().items.push({ id: uid(), type: 'video', ...v });
+    targetList().push({ id: uid(), type: 'video', ...v });
     $('#videoUrl').value = '';
     await save(); render(); status('✅ Vídeo adicionado.');
   } catch (e) { status('❌ ' + e.message); }
@@ -208,7 +373,7 @@ $('#addText').onclick = async () => {
   if (!title) return;
   const text = prompt('Texto que aparece na projeção (versículo/aviso):');
   if (!text) return;
-  activeTab().items.push({ id: uid(), type: 'text', title, text });
+  targetList().push({ id: uid(), type: 'text', title, text });
   await save(); render();
 };
 
@@ -225,13 +390,15 @@ $('#importConfig').onclick = async () => {
   try {
     const config = await window.adorador.importConfig();
     if (!config) return;
-    const total = config.tabs.reduce((n, t) => n + t.items.length, 0);
+    const total = config.tabs.reduce((n, t) =>
+      n + t.items.length + (t.groups || []).reduce((m, g) => m + g.items.length, 0), 0);
     if (!confirm(
       `Importar ${config.tabs.length} aba(s) com ${total} item(ns)?\n\n` +
       'Isso SUBSTITUI suas abas atuais pelas do arquivo. ' +
       'Se quiser guardar as suas, cancele e exporte antes.')) return;
     library = config;
     activeTabId = library.tabs[0].id;
+    activeGroupId = null;
     await save(); render();
     status('✅ Configuração importada: suas abas agora são as do arquivo.');
   } catch (e) { status('❌ ' + e.message); }
