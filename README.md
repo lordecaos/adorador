@@ -2,23 +2,45 @@
 
 Programa gratuito de louvor e projeção para igrejas, feito para ajudar quem cuida do som e da projeção nos cultos.
 
-## A ideia
+Inspirado no Louvor JA, o Adorador usa vídeos do YouTube direto da internet, sem precisar guardar todos os arquivos no computador da igreja.
 
-Inspirado no Louvor JA, o Adorador usa vídeos do YouTube direto da internet, sem precisar guardar todos os arquivos no computador da igreja:
+## Baixar e instalar (Windows)
 
-- **Abas por culto** — Hinário, Quarta, Quinta, Sábado (e quantas você quiser), salvas e editáveis
-- **Playlists do YouTube** — cole o link de uma playlist (ex.: todos os hinos do hinário) e busque o hino pelo nome ou número
-- **Tela de projeção limpa** — só o vídeo, em tela cheia, sem menus aparecendo para a igreja
-- **Tela do operador separada** — play, pause, voltar/avançar, próximo, tela preta, sem mexer na projeção
-- **Controle pelo celular** — pela rede local, para não ficar preso na cabine de som
-- **Pré-carregamento** do próximo item, para trocar de hino sem espera
-- **Versículos e avisos** em texto grande na projeção
-- **Modo claro e escuro**
+1. Abra a aba **Releases** deste repositório e baixe o instalador `Adorador-Setup-*.exe` mais recente.
+   - Se ainda não houver release, abra a aba **Actions**, entre na execução mais recente de **Build Windows (.EXE)** e baixe o artifact **Adorador-Windows** (vem zipado, com o `.exe` dentro).
+2. Execute o instalador. Como o programa ainda não tem assinatura digital paga, o Windows pode mostrar “O Windows protegeu o seu PC”: clique em **Mais informações → Executar assim mesmo**.
+3. Abra o **Adorador** pelo atalho na área de trabalho.
 
-## Estado do projeto
+## Como usar
 
-Protótipo em desenvolvimento e teste. O instalador para Windows (.EXE) está no roteiro.
+- **Abas por culto** — Hinário, Quarta, Quinta, Sábado (crie, renomeie com botão direito e apague abas; tudo fica salvo no PC).
+- **Importar playlist do YouTube** — cole o link da playlist (ex.: hinário completo) e clique em *Importar playlist*. Entram todos os vídeos, com capa; busque pelo nome ou número do hino.
+- **Vídeo avulso e texto** — adicione um vídeo por link ou um versículo/aviso em texto grande.
+- **Projeção** — botão *Abrir projeção*: abre em tela cheia no segundo monitor/projetor, só com o vídeo. O som sai pelo PC.
+- **Operador separado** — play/pause, voltar/avançar 10s, próximo/anterior, volume, tela preta e boas-vindas, sem menus na projeção. O próximo item fica pré-carregado.
+- **Controle pelo celular** — com celular e PC na mesma rede Wi-Fi, escaneie o QR Code da tela do operador.
+- **Modo claro/escuro** — botão no topo; a escolha fica lembrada.
+
+> Dica: vídeos do YouTube podem mostrar anúncios dependendo do canal/conta. Usar canais oficiais e, se possível, uma conta com YouTube Premium logada no navegador do PC reduz isso. Se a internet cair, o YouTube para — tenha um plano B para os hinos principais.
+
+## Desenvolvimento
+
+```bash
+npm install
+npm test        # sintaxe + servidor local do controle
+npm start       # roda o app (Electron)
+npm run dist    # gera o instalador Windows (requer Windows; no GitHub, o Actions faz isso)
+```
+
+Estrutura:
+
+- `src/main.js` — janelas do operador/projeção, dados locais em JSON, comandos
+- `src/operator.*` — tela do operador
+- `src/projection.*` — tela de projeção (YouTube IFrame API + pré-carregamento)
+- `src/remote.*` + `src/lib/remote-server.js` — controle pelo celular na rede local (QR Code)
+- `src/lib/youtube.js` — importação de playlists seguindo continuações até o fim
+- `.github/workflows/build-windows.yml` — compila o instalador `.EXE` em runner Windows e publica em Actions/Releases
 
 ## Licença
 
-Projeto aberto, feito para servir às igrejas. Licença a definir.
+MIT — projeto aberto, feito para servir às igrejas.
