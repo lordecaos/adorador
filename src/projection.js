@@ -20,6 +20,8 @@ let playerState = -1;      // -1 desconhecido, 1 tocando, 2 pausado, 0 terminou
 let currentTime = 0;
 let watchdog = null;
 let fallbackSentFor = null;
+let desiredVolume = 100;   // volume definido no operador/celular
+let desiredMuted = false;
 
 const $ = (s) => document.querySelector(s);
 const SCREENS = ['#welcome', '#textScreen', '#black', '#loading'];
@@ -52,6 +54,27 @@ function makeFrame(videoId, autoplay, muted) {
   iframe.referrerPolicy = 'strict-origin-when-cross-origin';
   iframe.title = 'Vídeo do YouTube';
   return iframe;
+}
+
+function syncVolume(p) {
+  if (!p) return;
+  if (typeof p.volume === 'number') desiredVolume = Math.min(100, Math.max(0, p.volume));
+  if (typeof p.muted === 'boolean') desiredMuted = p.muted;
+}
+
+// Aplica o volume definido ANTES de o som sair: o iframe nasce mudo
+// quando o volume é menor que 100 (ou está no mudo) e só desmuta já
+// com o volume certo, para o hino não começar alto.
+function applyVolume() {
+  postToPlayer('setVolume', [desiredVolume]);
+  postToPlayer(desiredMuted ? 'mute' : 'unMute');
+}
+
+function scheduleApplyVolume(videoId) {
+  applyVolume();
+  for (const ms of [300, 900, 1800]) {
+    setTimeout(() => { if (currentVideoId === videoId) applyVolume(); }, ms);
+  }
 }
 
 function postToPlayer(func, args) {
@@ -112,10 +135,12 @@ window.addEventListener('message', (event) => {
   try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
   if (!data || !frame || event.source !== frame.contentWindow) return;
   if (data.event === 'onReady') {
+    applyVolume();
     if (current.playing) postToPlayer('playVideo');
   } else if (data.event === 'onStateChange') {
     playerState = data.info;
     if (data.info === 1) { // tocando: some o overlay
+      applyVolume();
       clearWatchdog();
       if (current.mode === 'item') show(null);
       report('▶ Vídeo tocando na projeção.');
@@ -128,13 +153,14 @@ window.addEventListener('message', (event) => {
     if (typeof data.info.currentTime === 'number') currentTime = data.info.currentTime;
     if (typeof data.info.playerState === 'number' && data.info.playerState !== playerState) {
       playerState = data.info.playerState;
-      if (playerState === 1) { clearWatchdog(); if (current.mode === 'item') show(null); }
+      if (playerState === 1) { applyVolume(); clearWatchdog(); if (current.mode === 'item') show(null); }
     }
   }
 });
 
 function apply(p) {
   current = p;
+  syncVolume(p);
   if (p.mode === 'black') {
     clearWatchdog(); show('#black'); postToPlayer('pauseVideo'); return;
   }
@@ -161,12 +187,15 @@ function apply(p) {
     fallbackSentFor = null;
     playerState = -1;
     currentTime = 0;
-    frame = makeFrame(currentVideoId, p.playing, false);
+    // Nasce mudo se o volume definido é baixo/mudo; applyVolume desmuta
+    // já no volume certo (ver scheduleApplyVolume no load).
+    frame = makeFrame(currentVideoId, p.playing, desiredMuted || desiredVolume < 100);
     frame.addEventListener('load', () => {
       // Handshake para receber onReady/onStateChange/onError.
       if (frame.contentWindow) {
         frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'adorador' }), '*');
       }
+      scheduleApplyVolume(currentVideoId);
       if (current.playing) postToPlayer('playVideo');
     });
     $('#playerWrap').replaceChildren(frame);
@@ -175,6 +204,7 @@ function apply(p) {
     if (p.playing) startWatchdog(currentVideoId);
     report('⏳ Carregando na projeção: ' + (p.item.title || currentVideoId));
   } else if (p.playing) {
+    applyVolume();
     postToPlayer('playVideo');
     if (playerState !== 1) startWatchdog(currentVideoId);
   } else {
@@ -196,7 +226,11 @@ if (window.adorador) {
   window.adorador.onSeek((seconds) => {
     postToPlayer('seekTo', [Math.max(0, currentTime + seconds), true]);
   });
-  window.adorador.onVolume((value) => postToPlayer('setVolume', [value]));
+  window.adorador.onVolume((payload) => {
+    if (typeof payload === 'number') syncVolume({ volume: payload });
+    else syncVolume(payload);
+    applyVolume();
+  });
   window.adorador.getPlayback().then(apply).catch((e) => {
     $('#textTitle').textContent = 'Erro na projeção';
     $('#textBody').textContent = String(e && e.message || e);

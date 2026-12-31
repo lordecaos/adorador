@@ -43,6 +43,7 @@ function render() {
   const s = lastState;
   if (!s) return;
   const p = s.playback || {};
+  document.querySelector('#muteBtn').textContent = p.muted ? '🔇 Mudo' : '🔊 Som';
   document.querySelector('#now').textContent =
     p.mode === 'item' && p.item ? '▶ ' + p.item.title :
     p.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
@@ -62,7 +63,7 @@ function render() {
     const b = document.createElement('button');
     b.className = 'chip' + (tab && t.id === tab.id ? ' active' : '');
     b.textContent = t.name;
-    b.onclick = () => { navTabId = t.id; navGroupId = null; render(); };
+    b.onclick = () => { document.querySelector('#search').value = ''; navTabId = t.id; navGroupId = null; render(); };
     chips.appendChild(b);
   }
 

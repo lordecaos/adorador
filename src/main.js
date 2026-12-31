@@ -100,14 +100,16 @@ function openYoutubeLogin() {
 }
 
 // Estado compartilhado (o que está no ar e a fila da aba atual).
-let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false };
+let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false, volume: 100, muted: false };
+let volumeBeforeMute = 100; // para o botão de mudo restaurar o volume anterior
+let volumeSaveTimer = null;
 let library = null; // { tabs: [...], theme: 'dark'|'light' }
 
 const dataFile = () => path.join(app.getPath('userData'), 'adorador.json');
 
 function defaultLibrary() {
   const tab = (name) => ({ id: Math.random().toString(36).slice(2, 10), name, items: [], groups: [] });
-  return { theme: 'dark', settings: { adblock: true }, tabs: [tab('Hinário'), tab('Quarta'), tab('Quinta'), tab('Sábado')] };
+  return { theme: 'dark', settings: { adblock: true, volume: 100, muted: false }, tabs: [tab('Hinário'), tab('Quarta'), tab('Quinta'), tab('Sábado')] };
 }
 
 function loadLibrary() {
@@ -133,6 +135,44 @@ function send(channel, payload) {
   for (const w of [operatorWin, projectionWin]) {
     if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
   }
+}
+
+// Volume/mudo ficam salvos e valem para os próximos vídeos (e ao reabrir).
+function persistVolume() {
+  if (!library) return;
+  library.settings = { ...(library.settings || {}), volume: playback.volume, muted: playback.muted };
+  clearTimeout(volumeSaveTimer);
+  volumeSaveTimer = setTimeout(saveLibrary, 400);
+}
+
+function applyFallbackVolume() {
+  const v = Math.min(1, Math.max(0, playback.volume / 100));
+  fallbackVideoJs(`v.volume = ${v}; v.muted = ${playback.muted ? 'true' : 'false'};`);
+}
+
+function setVolume(value) {
+  const volume = Math.min(100, Math.max(0, Math.round(Number(value) || 0)));
+  if (volume > 0) volumeBeforeMute = volume;
+  setPlayback({ volume, muted: false });
+  send('volume', { value: volume, muted: false });
+  if (projectionFallback) applyFallbackVolume();
+  persistVolume();
+  return playback;
+}
+
+function toggleMute() {
+  if (playback.muted) {
+    const volume = volumeBeforeMute > 0 ? volumeBeforeMute : 100;
+    setPlayback({ volume, muted: false });
+    send('volume', { value: volume, muted: false });
+  } else {
+    if (playback.volume > 0) volumeBeforeMute = playback.volume;
+    setPlayback({ muted: true });
+    send('volume', { value: playback.volume, muted: true });
+  }
+  if (projectionFallback) applyFallbackVolume();
+  persistVolume();
+  return playback;
 }
 
 function setPlayback(patch) {
@@ -184,6 +224,12 @@ function openWatchFallback(videoId) {
   if (!projectionWin || projectionWin.isDestroyed()) createProjection();
   projectionFallback = true;
   projectionWin.loadURL(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&autoplay=1`);
+  // Volume definido vale também no plano B, desde o começo do vídeo.
+  projectionWin.webContents.once('dom-ready', applyFallbackVolume);
+  projectionWin.webContents.once('did-finish-load', applyFallbackVolume);
+  for (const ms of [800, 2000]) {
+    setTimeout(() => { if (projectionFallback) applyFallbackVolume(); }, ms);
+  }
   return true;
 }
 
@@ -213,7 +259,7 @@ function handleCommand(cmd) {
     else if (type === 'play' || (type === 'toggle' && !playback.playing)) fallbackVideoJs('v.play();');
     else if (type === 'pause' || (type === 'toggle' && playback.playing)) fallbackVideoJs('v.pause();');
     else if (type === 'seek') fallbackVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
-    else if (type === 'volume') fallbackVideoJs(`v.volume = ${Math.min(1, Math.max(0, (Number(cmd.value) || 0) / 100))};`);
+    // volume/mute tratados abaixo (valem para embed e plano B)
   }
   switch (type) {
     case 'project': return projectIndex(cmd.tabId, cmd.groupId || null, cmd.index);
@@ -223,7 +269,8 @@ function handleCommand(cmd) {
     case 'pause': return setPlayback({ playing: false });
     case 'toggle': return setPlayback({ playing: !playback.playing });
     case 'seek': send('seek', cmd.seconds || 0); return playback;
-    case 'volume': send('volume', cmd.value); return playback;
+    case 'volume': return setVolume(cmd.value);
+    case 'mute': return toggleMute();
     case 'black': return setPlayback({ mode: 'black', playing: false });
     case 'welcome': return setPlayback({ mode: 'welcome', playing: false });
     default: return playback;
@@ -302,13 +349,22 @@ function sanitizeConfig(data) {
   if (!tabs.length) return null;
   return {
     theme: data.theme === 'light' ? 'light' : 'dark',
-    settings: { adblock: !(data.settings && data.settings.adblock === false) },
+    settings: {
+      adblock: !(data.settings && data.settings.adblock === false),
+      volume: Math.min(100, Math.max(0, Number(data.settings && data.settings.volume) || 100)),
+      muted: !!(data.settings && data.settings.muted),
+    },
     tabs,
   };
 }
 
 app.whenReady().then(async () => {
   library = loadLibrary();
+  if (library.settings && typeof library.settings.volume === 'number') {
+    playback.volume = Math.min(100, Math.max(0, library.settings.volume));
+    playback.muted = !!library.settings.muted;
+    if (playback.volume > 0) volumeBeforeMute = playback.volume;
+  }
   createOperator();
   setupAdblock(); // em segundo plano; não trava a abertura do programa
 
@@ -339,7 +395,13 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('library:get', () => library);
   ipcMain.handle('library:save', (_e, next) => {
-    library = next; saveLibrary(); send('library', library);
+    // O operador pode ter uma cópia antiga do volume: quem manda é o
+    // estado atual (operador/celular podem ter mudado depois).
+    const volume = playback.volume;
+    const muted = playback.muted;
+    library = next;
+    library.settings = { ...(library.settings || {}), volume, muted };
+    saveLibrary(); send('library', library);
     if (adblockEnabled() && !adblocker) setupAdblock(); else applyAdblock();
     sendYoutubeStatus();
     return library;

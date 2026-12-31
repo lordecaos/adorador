@@ -17,6 +17,38 @@ const tabCount = (tab) => tab.items.length + (tab.groups || []).reduce((n, g) =>
 
 async function save() { library = await window.adorador.saveLibrary(library); }
 
+// Diálogo próprio de texto. O Electron NÃO implementa window.prompt()
+// (ele devolve null sem mostrar nada) — era por isso que "Nova aba" e o
+// nome do álbum em "Importar como álbum" não funcionavam.
+function askText(title, initial = '', { multiline = false } = {}) {
+  return new Promise((resolve) => {
+    const dlg = $('#askDialog');
+    const input = multiline ? $('#askText') : $('#askInput');
+    $('#askTitle').textContent = title;
+    $('#askInput').classList.toggle('hidden', multiline);
+    $('#askText').classList.toggle('hidden', !multiline);
+    input.value = initial || '';
+    const done = (value) => {
+      $('#askOk').onclick = null;
+      $('#askCancel').onclick = null;
+      dlg.onkeydown = null;
+      dlg.onclose = null;
+      if (dlg.open) dlg.close();
+      resolve(value);
+    };
+    $('#askOk').onclick = () => done(input.value);
+    $('#askCancel').onclick = () => done(null);
+    dlg.onkeydown = (e) => {
+      if (e.key === 'Enter' && !multiline) { e.preventDefault(); done(input.value); }
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+    };
+    dlg.onclose = () => resolve(null);
+    dlg.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
 // Busca: número puro usa a regra do hino (001 = 1, exato primeiro, depois
 // os que começam com o número, em ordem crescente); texto procura no título
 // e também no nome da aba/álbum (para "Adoradores" achar o álbum inteiro).
@@ -127,7 +159,7 @@ function render() {
       rename.title = `Renomear a aba "${tab.name}"`;
       rename.onclick = async (e) => {
         e.stopPropagation();
-        const name = prompt('Nome da aba:', tab.name);
+        const name = await askText('Nome da aba:', tab.name);
         if (!name || !name.trim()) return;
         tab.name = name.trim();
         await save(); render();
@@ -148,14 +180,18 @@ function render() {
       };
       el.appendChild(del);
     }
-    el.onclick = () => { activeTabId = tab.id; activeGroupId = null; render(); };
+    el.onclick = () => {
+      // Trocar de aba sai dos resultados da busca global.
+      $('#globalSearch').value = '';
+      activeTabId = tab.id; activeGroupId = null; render();
+    };
     tabs.appendChild(el);
   }
   if (editMode) {
     const add = document.createElement('button');
     add.textContent = '+ Nova aba';
     add.onclick = async () => {
-      const name = prompt('Nome da nova aba (ex.: Louvor Jovem):');
+      const name = await askText('Nome da nova aba (ex.: Louvor Jovem):');
       if (!name || !name.trim()) return;
       const tab = { id: uid(), name: name.trim(), items: [], groups: [] };
       library.tabs.push(tab); activeTabId = tab.id; activeGroupId = null;
@@ -210,7 +246,7 @@ function render() {
         if (editMode) {
           card.querySelector('[data-a=rename]').onclick = async (e) => {
             e.stopPropagation();
-            const name = prompt('Nome do álbum:', g.name);
+            const name = await askText('Nome do álbum:', g.name);
             if (!name || !name.trim()) return;
             g.name = name.trim();
             await save(); render();
@@ -240,6 +276,11 @@ function render() {
     }
   }
 
+  if (typeof playback.volume === 'number' && document.activeElement !== $('#volume')) {
+    $('#volume').value = playback.volume;
+  }
+  $('#muteBtn').textContent = playback.muted ? '🔇 Mudo' : '🔊 Som';
+  $('#muteBtn').title = playback.muted ? 'Restaurar o som' : 'Silenciar';
   $('#nowPlaying').textContent =
     playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
     playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
@@ -302,6 +343,7 @@ document.querySelectorAll('[data-seek]').forEach((b) => {
   b.onclick = () => window.adorador.command({ type: 'seek', seconds: Number(b.dataset.seek) });
 });
 $('#volume').addEventListener('input', (e) => window.adorador.command({ type: 'volume', value: Number(e.target.value) }));
+$('#muteBtn').onclick = () => window.adorador.command({ type: 'mute' });
 
 // Lista onde o conteúdo novo entra: álbum aberto ou itens soltos da aba.
 const targetList = () => (activeGroup() ? activeGroup().items : activeTab().items);
@@ -311,7 +353,7 @@ async function importPlaylist(asGroup) {
   if (!url) return status('Cole primeiro o link da playlist.');
   let groupName = null;
   if (asGroup) {
-    groupName = prompt('Nome do álbum (ex.: Adoradores 1):');
+    groupName = await askText('Nome do álbum (ex.: Provai e Vede):');
     if (!groupName || !groupName.trim()) return;
     groupName = groupName.trim();
   }
@@ -319,23 +361,16 @@ async function importPlaylist(asGroup) {
   try {
     const { videos, complete } = await window.adorador.importPlaylist(url);
     const tab = activeTab();
-    let list;
+    let added;
     let where;
     if (asGroup) {
-      const g = { id: uid(), name: groupName, cover: (videos[0] || {}).thumbnail || '', items: [] };
-      tab.groups.push(g);
-      list = g.items;
+      // Vídeos entram DENTRO do álbum novo; a raiz da aba mostra o cartão.
+      ({ added } = window.AdoradorGroups.importPlaylistAsGroup(tab, groupName, videos, uid));
+      activeGroupId = null;
       where = `no álbum "${groupName}"`;
     } else {
-      list = targetList();
+      added = window.AdoradorGroups.addVideos(targetList(), videos, uid);
       where = activeGroup() ? `no álbum "${activeGroup().name}"` : `na aba "${tab.name}"`;
-    }
-    const known = new Set(list.filter((i) => i.videoId).map((i) => i.videoId));
-    let added = 0;
-    for (const v of videos) {
-      if (known.has(v.videoId)) continue;
-      list.push({ id: uid(), type: 'video', ...v });
-      added++;
     }
     await save(); render();
     status(complete
@@ -348,9 +383,9 @@ $('#importAsGroup').onclick = () => importPlaylist(true);
 window.adorador.onImportProgress((n) => status(`Importando playlist… ${n} vídeos até agora`));
 
 $('#newGroup').onclick = async () => {
-  const name = prompt('Nome do novo álbum (ex.: Adoradores 2):');
+  const name = await askText('Nome do novo álbum (ex.: Adoradores 2):');
   if (!name || !name.trim()) return;
-  const g = { id: uid(), name: name.trim(), cover: '', items: [] };
+  const g = window.AdoradorGroups.createGroup(name, uid);
   activeTab().groups.push(g);
   activeGroupId = g.id;
   await save(); render();
@@ -369,9 +404,9 @@ $('#importVideo').onclick = async () => {
 };
 
 $('#addText').onclick = async () => {
-  const title = prompt('Título (ex.: Provai e Vede):');
+  const title = await askText('Título (ex.: Provai e Vede):');
   if (!title) return;
-  const text = prompt('Texto que aparece na projeção (versículo/aviso):');
+  const text = await askText('Texto que aparece na projeção (versículo/aviso):', '', { multiline: true });
   if (!text) return;
   targetList().push({ id: uid(), type: 'text', title, text });
   await save(); render();

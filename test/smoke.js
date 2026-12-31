@@ -2,6 +2,26 @@
 const assert = require('assert');
 const yt = require('../src/lib/youtube');
 const { startRemoteServer, pickAddress } = require('../src/lib/remote-server');
+const groups = require('../src/lib/groups');
+
+// "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
+{
+  let n = 0;
+  const uid = () => 'id' + (++n);
+  const tab = { id: 't', name: 'Sábado', items: [{ id: 'x', type: 'video', videoId: 'solto1', title: 'Solto' }], groups: [] };
+  const videos = [
+    { videoId: 'aaa111', title: 'Provai 1', thumbnail: 'https://i.ytimg.com/vi/aaa111/mqdefault.jpg' },
+    { videoId: 'bbb222', title: 'Provai 2', thumbnail: '' },
+    { videoId: 'aaa111', title: 'Duplicado', thumbnail: '' },
+  ];
+  const { group, added } = groups.importPlaylistAsGroup(tab, 'Provai e Vede', videos, uid);
+  assert.strictEqual(tab.groups.length, 1, 'álbum criado na aba');
+  assert.strictEqual(group.name, 'Provai e Vede');
+  assert.strictEqual(added, 2, 'sem duplicar');
+  assert.strictEqual(group.items.length, 2, 'vídeos dentro do álbum');
+  assert.strictEqual(tab.items.length, 1, 'itens soltos da aba intactos');
+  assert.ok(group.cover.includes('aaa111'), 'capa do álbum é a do primeiro vídeo');
+}
 
 assert.strictEqual(yt.playlistIdFromUrl('https://www.youtube.com/playlist?list=PLabc123456789'), 'PLabc123456789');
 assert.strictEqual(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
@@ -43,6 +63,17 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.ok(operatorJs.includes('editMode'), 'edição escondida no uso normal');
   assert.ok(operatorJs.includes('importAsGroup'), 'importar playlist como álbum');
   assert.ok(remote.includes('navGroupId'), 'celular navega álbuns');
+  assert.ok(!operatorJs.includes('= prompt('), 'sem window.prompt (Electron não suporta)');
+  assert.ok(operatorJs.includes('askText'), 'diálogo próprio de texto');
+  assert.ok(operatorHtml.includes('askDialog'), 'diálogo de nome na tela do operador');
+  assert.ok(operatorHtml.includes('muteBtn'), 'botão de mudo no operador');
+  assert.ok(operatorJs.includes("$('#globalSearch').value = ''"), 'trocar de aba limpa a busca global');
+  assert.ok(projJs.includes('desiredVolume') && projJs.includes('unMute'), 'projeção aplica volume definido ao começar');
+  const mainJs = fs.readFileSync('src/main.js', 'utf8');
+  assert.ok(mainJs.includes("case 'mute'"), 'comando de mudo no processo principal');
+  assert.ok(mainJs.includes('applyFallbackVolume'), 'volume vale no plano B');
+  const remoteHtml = fs.readFileSync('src/remote.html', 'utf8');
+  assert.ok(remoteHtml.includes('muteBtn'), 'botão de mudo no celular');
   const r = await fetch(base + '/api/command', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'next' }),
