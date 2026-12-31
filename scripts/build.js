@@ -2,6 +2,9 @@
 // Roda o electron-builder para gerar o instalador NSIS x64.
 // Sem certificado de assinatura: desliga a descoberta automática de
 // certificado para o build não tentar assinar no CI.
+// "--publish never": sem isso, no CI o electron-builder tenta publicar
+// no GitHub Releases e falha por falta de GH_TOKEN, mesmo com o
+// instalador já gerado. Quem publica é o workflow (artifact/release).
 // Se falhar, emite ::error:: com o fim do log para o erro aparecer
 // nas anotações públicas do GitHub Actions.
 const { spawn } = require("child_process");
@@ -16,7 +19,7 @@ const cli = path.join(
 );
 const child = spawn(
   process.execPath,
-  [cli, "--win", "nsis", "--x64"],
+  [cli, "--win", "nsis", "--x64", "--publish", "never"],
   {
     stdio: ["inherit", "pipe", "pipe"],
     env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false" },
