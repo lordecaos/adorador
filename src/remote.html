@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adorador — Controle</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;padding:16px}
+  h1{font-size:22px;margin:0 0 4px}.muted{color:#94a3b8}
+  .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
+  button{background:#1e293b;color:#f1f5f9;border:1px solid #475569;border-radius:12px;padding:16px 8px;font-size:16px}
+  button.primary{background:#f59e0b;color:#111827;font-weight:700;border-color:#f59e0b}
+  .item{display:block;width:100%;text-align:left;margin-bottom:8px}
+  .item.onair{outline:2px solid #22c55e}
+</style>
+</head>
+<body>
+<h1>🔥 Adorador</h1>
+<p class="muted" id="now">Carregando…</p>
+<div class="controls">
+  <button data-cmd="prev">⏮ Anterior</button>
+  <button data-cmd="toggle" class="primary">⏯ Play/Pause</button>
+  <button data-cmd="next">Próximo ⏭</button>
+  <button data-seek="-10">⏪ 10s</button>
+  <button data-seek="10">10s ⏩</button>
+  <button data-cmd="black">⬛ Tela preta</button>
+  <button data-cmd="welcome">Boas-vindas</button>
+</div>
+<h2 id="tabName" style="font-size:18px"></h2>
+<div id="items"></div>
+<script src="/remote.js"></script>
+</body>
+</html>
