@@ -70,6 +70,19 @@
     </div>
     <p class="muted">Volume <input id="volume" type="range" min="0" max="100" value="100" style="width:100%"></p>
     <hr>
+    <h3>▶️ YouTube Premium e anúncios</h3>
+    <p class="muted" id="ytStatus">Conferindo a conta do YouTube…</p>
+    <div class="row">
+      <button id="ytLogin" class="primary">Entrar no YouTube (Premium)</button>
+      <button id="ytLogout">Sair da conta</button>
+    </div>
+    <p class="muted">O login é feito numa janela do próprio programa e fica salvo
+      neste PC: se a conta tiver YouTube Premium, os vídeos projetados tocam sem anúncios.</p>
+    <p class="muted"><label><input type="checkbox" id="adblockToggle"> Ajudar a bloquear anúncios
+      (listas tipo Brave/uBlock)</label><br>
+      Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
+      Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
+    <hr>
     <h3>📱 Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>
     <img id="qr" alt="QR Code do controle pelo celular">

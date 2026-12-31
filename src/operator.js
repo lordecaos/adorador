@@ -107,8 +107,19 @@ function render() {
     playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
 }
 
+function renderYoutubeStatus(s) {
+  if (!s) return;
+  $('#ytStatus').textContent = s.loggedIn
+    ? '✅ Conta do YouTube conectada neste PC. Se ela tiver Premium, a projeção toca sem anúncios.'
+    : 'Nenhuma conta do YouTube conectada ainda neste PC.';
+  $('#adblockToggle').checked = s.adblock !== false;
+}
+
 async function init() {
   library = await window.adorador.getLibrary();
+  if (!library.settings) library.settings = { adblock: true };
+  renderYoutubeStatus(await window.adorador.youtubeStatus());
+  window.adorador.onYoutubeStatus(renderYoutubeStatus);
   activeTabId = library.tabs[0].id;
   playback = await window.adorador.getPlayback();
   render();
@@ -123,6 +134,19 @@ $('#themeBtn').onclick = async () => {
   await save(); render();
 };
 $('#projectionBtn').onclick = () => window.adorador.openProjection();
+$('#ytLogin').onclick = () => window.adorador.youtubeLogin();
+$('#ytLogout').onclick = async () => {
+  if (!confirm('Sair da conta do YouTube neste PC? O Premium para de valer na projeção até entrar de novo.')) return;
+  renderYoutubeStatus(await window.adorador.youtubeLogout());
+  status('Conta do YouTube desconectada neste PC.');
+};
+$('#adblockToggle').onchange = async (e) => {
+  library.settings.adblock = e.target.checked;
+  await save();
+  status(e.target.checked
+    ? 'Bloqueio de anúncios ligado (ajuda, mas não garante tirar todos).'
+    : 'Bloqueio de anúncios desligado.');
+};
 document.querySelectorAll('[data-cmd]').forEach((b) => {
   b.onclick = () => window.adorador.command({ type: b.dataset.cmd });
 });

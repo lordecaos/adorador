@@ -20,8 +20,10 @@ Inspirado no Louvor JA, o Adorador usa vídeos do YouTube direto da internet, se
 - **Operador separado** — play/pause, voltar/avançar 10s, próximo/anterior, volume, tela preta e boas-vindas, sem menus na projeção. O próximo item fica pré-carregado.
 - **Controle pelo celular** — com celular e PC na mesma rede Wi-Fi, escaneie o QR Code da tela do operador.
 - **Modo claro/escuro** — botão no topo; a escolha fica lembrada.
+- **YouTube Premium** — botão *Entrar no YouTube (Premium)* na tela do operador: o login é feito numa janela do próprio programa e fica salvo naquele PC; com Premium, a projeção toca sem anúncios. *Sair da conta* desconecta.
+- **Bloqueio de anúncios** — interruptor na tela do operador (ligado por padrão), com listas tipo Brave/uBlock. Ajuda bastante, mas não garante tirar todos os anúncios do YouTube; se algum vídeo não tocar, desligue e tente de novo.
 
-> Dica: vídeos do YouTube podem mostrar anúncios dependendo do canal/conta. Usar canais oficiais e, se possível, uma conta com YouTube Premium logada no navegador do PC reduz isso. Se a internet cair, o YouTube para — tenha um plano B para os hinos principais.
+> Dica: se a internet cair, o YouTube para — tenha um plano B para os hinos principais.
 
 ## Desenvolvimento
 

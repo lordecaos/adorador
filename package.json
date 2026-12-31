@@ -35,9 +35,10 @@
     "npmRebuild": false
   },
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.7",
     "qrcode": "^1.5.4"
   },
-  "description": "Programa gratuito de louvor e proje\u00e7\u00e3o para igrejas: playlists do YouTube, abas por culto, proje\u00e7\u00e3o limpa e controle pelo celular.",
+  "description": "Programa gratuito de louvor e projeção para igrejas: playlists do YouTube, abas por culto, projeção limpa e controle pelo celular.",
   "devDependencies": {
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8"
@@ -51,5 +52,5 @@
     "start": "electron .",
     "test": "node --check src/main.js && node --check src/preload.js && node --check src/lib/youtube.js && node --check src/lib/remote-server.js && node --check src/operator.js && node --check src/projection.js && node --check src/remote.js && node test/smoke.js"
   },
-  "version": "0.1.1"
+  "version": "0.2.0"
 }
