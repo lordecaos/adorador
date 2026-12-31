@@ -5,25 +5,33 @@
 <title>Adorador — Projeção</title>
 <style>
   html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Segoe UI,system-ui,sans-serif;overflow:hidden;cursor:none}
-  #player,#preload{position:absolute;inset:0;width:100%;height:100%}
-  #preload{visibility:hidden;pointer-events:none}
+  #playerWrap,#preloadWrap{position:absolute;inset:0;width:100%;height:100%}
+  #playerWrap iframe,#preloadWrap iframe{width:100%;height:100%;border:0;display:block;background:#000}
+  #preloadWrap{visibility:hidden;pointer-events:none}
   .screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6vh 8vw;background:radial-gradient(circle at 50% 35%,#1e3a8a,#020617 75%)}
   .screen h1{font-size:7vw;margin:0 0 2vh}.screen p{font-size:3.2vw;line-height:1.35;margin:0;white-space:pre-wrap}
   #black{background:#000}
+  #loading{background:rgba(2,6,23,.88)}
+  #loading .spin{font-size:6vw;animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
   .hidden{display:none!important}
 </style>
 </head>
 <body>
-<div id="player"></div>
-<div id="preload"></div>
+<div id="playerWrap"></div>
+<div id="preloadWrap"></div>
 <section id="welcome" class="screen">
   <div style="font-size:9vw">🔥</div>
   <h1>Adorador</h1>
   <p>Sejam bem-vindos à casa do Senhor</p>
 </section>
+<section id="loading" class="screen hidden">
+  <div class="spin">🔥</div>
+  <h1 style="font-size:4.5vw">Carregando o hino…</h1>
+  <p id="loadingTitle" style="font-size:2.6vw"></p>
+</section>
 <section id="textScreen" class="screen hidden"><h1 id="textTitle"></h1><p id="textBody"></p></section>
 <section id="black" class="screen hidden"></section>
-<script src="https://www.youtube.com/iframe_api"></script>
 <script src="projection.js"></script>
 </body>
 </html>

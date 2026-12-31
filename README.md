@@ -13,7 +13,9 @@ Inspirado no Louvor JA, o Adorador usa vídeos do YouTube direto da internet, se
 
 ## Como usar
 
-- **Abas por culto** — Hinário, Quarta, Quinta, Sábado (crie, renomeie com botão direito e apague abas; tudo fica salvo no PC).
+- **Abas por culto** — Hinário, Quarta, Quinta, Sábado (crie com *+ Nova aba*, renomeie com ✎ e exclua com ✕, inclusive as padrão; tudo fica salvo no PC).
+- **Compartilhar configuração** — *Exportar minhas abas* gera um arquivo `adorador-config.json` (abas + links, sem login/senha) para mandar para outra igreja; *Importar configuração* lê o arquivo e substitui as abas atuais, com confirmação.
+- **Projeção automática** — clicou num hino (operador ou celular) sem a projeção aberta, ela abre sozinha e já toca. Se o player embutido não tocar, a projeção mostra o motivo e abre o vídeo pela página do YouTube (plano B).
 - **Importar playlist do YouTube** — cole o link da playlist (ex.: hinário completo) e clique em *Importar playlist*. Entram todos os vídeos, com capa; busque pelo nome ou número do hino.
 - **Vídeo avulso e texto** — adicione um vídeo por link ou um versículo/aviso em texto grande.
 - **Projeção** — botão *Abrir projeção*: abre em tela cheia no segundo monitor/projetor, só com o vídeo. O som sai pelo PC.

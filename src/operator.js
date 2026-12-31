@@ -18,21 +18,36 @@ function render() {
   for (const tab of library.tabs) {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
-    el.textContent = `${tab.name} (${tab.items.length})`;
-    el.title = 'Clique para abrir · clique com botão direito para renomear/apagar';
-    el.onclick = () => { activeTabId = tab.id; render(); };
-    el.oncontextmenu = async (e) => {
-      e.preventDefault();
-      const name = prompt('Nome da aba (apague o texto e confirme para excluir a aba):', tab.name);
-      if (name === null) return;
-      if (!name.trim()) {
-        if (library.tabs.length === 1) return alert('Precisa existir pelo menos uma aba.');
-        if (!confirm(`Apagar a aba "${tab.name}" e seus ${tab.items.length} itens?`)) return;
-        library.tabs = library.tabs.filter((t) => t.id !== tab.id);
-        activeTabId = library.tabs[0].id;
-      } else tab.name = name.trim();
+    const label = document.createElement('span');
+    label.textContent = `${tab.name} (${tab.items.length})`;
+    el.appendChild(label);
+    const rename = document.createElement('button');
+    rename.textContent = '✎';
+    rename.title = `Renomear a aba "${tab.name}"`;
+    rename.onclick = async (e) => {
+      e.stopPropagation();
+      const name = prompt('Nome da aba:', tab.name);
+      if (!name || !name.trim()) return;
+      tab.name = name.trim();
       await save(); render();
     };
+    el.appendChild(rename);
+    const del = document.createElement('button');
+    del.className = 'del';
+    del.textContent = '✕';
+    del.title = `Excluir a aba "${tab.name}"`;
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (library.tabs.length === 1) return alert('Precisa existir pelo menos uma aba.');
+      if (!confirm(`Excluir a aba "${tab.name}" e seus ${tab.items.length} itens?\n\nDica: exporte suas abas antes se quiser guardar uma cópia.`)) return;
+      library.tabs = library.tabs.filter((t) => t.id !== tab.id);
+      if (activeTabId === tab.id) activeTabId = library.tabs[0].id;
+      await save(); render();
+      status(`Aba "${tab.name}" excluída.`);
+    };
+    el.appendChild(del);
+    el.title = 'Clique para abrir · ✎ renomeia · ✕ exclui';
+    el.onclick = () => { activeTabId = tab.id; render(); };
     tabs.appendChild(el);
   }
   const add = document.createElement('button');
@@ -198,4 +213,27 @@ $('#addText').onclick = async () => {
 };
 
 window.adorador.onPlayback((p) => { playback = p; render(); });
+window.adorador.onProjectionStatus((msg) => { if (msg) status(msg); });
+
+$('#exportConfig').onclick = async () => {
+  try {
+    const file = await window.adorador.exportConfig();
+    if (file) status('✅ Abas exportadas para ' + file + '. Mande esse arquivo para a outra igreja.');
+  } catch (e) { status('❌ ' + e.message); }
+};
+$('#importConfig').onclick = async () => {
+  try {
+    const config = await window.adorador.importConfig();
+    if (!config) return;
+    const total = config.tabs.reduce((n, t) => n + t.items.length, 0);
+    if (!confirm(
+      `Importar ${config.tabs.length} aba(s) com ${total} item(ns)?\n\n` +
+      'Isso SUBSTITUI suas abas atuais pelas do arquivo. ' +
+      'Se quiser guardar as suas, cancele e exporte antes.')) return;
+    library = config;
+    activeTabId = library.tabs[0].id;
+    await save(); render();
+    status('✅ Configuração importada: suas abas agora são as do arquivo.');
+  } catch (e) { status('❌ ' + e.message); }
+};
 init();

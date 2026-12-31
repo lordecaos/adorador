@@ -13,7 +13,9 @@
   button:hover{border-color:var(--accent)} button.primary{background:var(--accent);color:#111827;border-color:var(--accent);font-weight:700}
   input,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:9px;font-size:14px}
   .tabs{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
-  .tab{padding:9px 16px;border-radius:10px 10px 0 0;background:var(--panel2);cursor:pointer;border:1px solid transparent}
+  .tab{padding:9px 10px 9px 16px;border-radius:10px 10px 0 0;background:var(--panel2);cursor:pointer;border:1px solid transparent;display:flex;align-items:center;gap:6px}
+  .tab button{padding:1px 7px;border-radius:6px;font-size:12px;line-height:1.5}
+  .tab .del:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
   .tab.active{background:var(--panel);border-color:var(--accent);font-weight:700}
   main{display:grid;grid-template-columns:1fr 320px;gap:16px;padding:16px}
   .panel{background:var(--panel);border-radius:12px;padding:14px}
@@ -82,6 +84,14 @@
       (listas tipo Brave/uBlock)</label><br>
       Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
       Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
+    <hr>
+    <h3>💾 Compartilhar minhas abas</h3>
+    <p class="muted">Exporte um arquivo com suas abas e os links dos vídeos para
+      mandar para outra igreja usar igual. Não vai login nem senha no arquivo.</p>
+    <div class="row">
+      <button id="exportConfig" class="primary">Exportar minhas abas</button>
+      <button id="importConfig">Importar configuração</button>
+    </div>
     <hr>
     <h3>📱 Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>

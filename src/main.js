@@ -4,7 +4,7 @@
  * Janela do operador + janela de projeção + servidor local do celular.
  * Dados em JSON na pasta do usuário (app.getPath('userData')).
  */
-const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const QRCode = require('qrcode');
@@ -18,6 +18,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 let operatorWin = null;
 let projectionWin = null;
 let loginWin = null;
+let projectionFallback = false; // projeção mostrando a página do vídeo (plano B)
 let remoteInfo = null;
 
 // Sessão persistente própria do YouTube: a janela de projeção e a janela de
@@ -147,9 +148,59 @@ function projectIndex(tabId, index) {
   });
 }
 
+function projectionUrl() {
+  return remoteInfo && !remoteInfo.error
+    ? `http://127.0.0.1:${remoteInfo.port}/projection`
+    : null;
+}
+
+function loadProjectionPage() {
+  projectionFallback = false;
+  const url = projectionUrl();
+  if (url) projectionWin.loadURL(url);
+  else projectionWin.loadFile(path.join(__dirname, 'projection.html'));
+}
+
+// Plano B: o player embutido não tocou, então a janela de projeção abre a
+// página do vídeo no YouTube. Play/pause/±10s/volume continuam valendo
+// (mexem no <video> da página); projetar outro item/boas-vindas/tela preta
+// recarrega a página de projeção do programa.
+function openWatchFallback(videoId) {
+  if (!projectionWin || projectionWin.isDestroyed()) createProjection();
+  projectionFallback = true;
+  projectionWin.loadURL(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&autoplay=1`);
+  return true;
+}
+
+function fallbackVideoJs(code) {
+  if (!projectionWin || projectionWin.isDestroyed()) return;
+  projectionWin.webContents.executeJavaScript(
+    `(() => { const v = document.querySelector('video'); if (v) { ${code} } })()`, true,
+  ).catch(() => {});
+}
+
 function handleCommand(cmd) {
   // Comandos do operador e do celular passam pelo mesmo caminho.
-  switch (cmd && cmd.type) {
+  const type = cmd && cmd.type;
+  if (type === 'projection-status') {
+    if (operatorWin && !operatorWin.isDestroyed()) {
+      operatorWin.webContents.send('projection-status', cmd.message || '');
+    }
+    return playback;
+  }
+  // Clicou num hino (ou próximo/anterior) sem projeção aberta: abre sozinha.
+  if (['project', 'next', 'prev'].includes(type)) {
+    if (!projectionWin || projectionWin.isDestroyed()) createProjection();
+    else if (projectionFallback) loadProjectionPage();
+  }
+  if (projectionFallback) {
+    if (['black', 'welcome'].includes(type)) loadProjectionPage();
+    else if (type === 'play' || (type === 'toggle' && !playback.playing)) fallbackVideoJs('v.play();');
+    else if (type === 'pause' || (type === 'toggle' && playback.playing)) fallbackVideoJs('v.pause();');
+    else if (type === 'seek') fallbackVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
+    else if (type === 'volume') fallbackVideoJs(`v.volume = ${Math.min(1, Math.max(0, (Number(cmd.value) || 0) / 100))};`);
+  }
+  switch (type) {
     case 'project': return projectIndex(cmd.tabId, cmd.index);
     case 'next': return projectIndex(playback.tabId, playback.index + 1);
     case 'prev': return projectIndex(playback.tabId, Math.max(0, playback.index - 1));
@@ -189,14 +240,42 @@ function createProjection() {
   });
   // Servida pelo servidor local (http://127.0.0.1): embed do YouTube não
   // funciona a partir de file://. O preload continua valendo nessa página.
-  if (remoteInfo && !remoteInfo.error) {
-    projectionWin.loadURL(`http://127.0.0.1:${remoteInfo.port}/projection`);
-  } else {
-    projectionWin.loadFile(path.join(__dirname, 'projection.html'));
-  }
+  loadProjectionPage();
+  projectionWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   projectionWin.setFullScreen(true);
-  projectionWin.on('closed', () => { projectionWin = null; });
+  projectionWin.on('closed', () => { projectionWin = null; projectionFallback = false; });
   return projectionWin;
+}
+
+/** Valida/limpa uma configuração importada; devolve null se não servir. */
+function sanitizeConfig(data) {
+  if (!data || !Array.isArray(data.tabs) || !data.tabs.length) return null;
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const tabs = [];
+  for (const t of data.tabs.slice(0, 50)) {
+    if (!t || typeof t.name !== 'string' || !Array.isArray(t.items)) continue;
+    const items = [];
+    for (const i of t.items.slice(0, 5000)) {
+      if (!i || typeof i.title !== 'string') continue;
+      if (i.type === 'text') {
+        items.push({ id: uid(), type: 'text', title: i.title.slice(0, 200), text: String(i.text || '').slice(0, 2000) });
+      } else if (typeof i.videoId === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(i.videoId)) {
+        items.push({
+          id: uid(), type: 'video', videoId: i.videoId, title: i.title.slice(0, 300),
+          duration: String(i.duration || '').slice(0, 20),
+          thumbnail: typeof i.thumbnail === 'string' && i.thumbnail.startsWith('https://')
+            ? i.thumbnail : `https://i.ytimg.com/vi/${i.videoId}/mqdefault.jpg`,
+        });
+      }
+    }
+    tabs.push({ id: uid(), name: t.name.slice(0, 60) || 'Aba', items });
+  }
+  if (!tabs.length) return null;
+  return {
+    theme: data.theme === 'light' ? 'light' : 'dark',
+    settings: { adblock: !(data.settings && data.settings.adblock === false) },
+    tabs,
+  };
 }
 
 app.whenReady().then(async () => {
@@ -249,6 +328,37 @@ app.whenReady().then(async () => {
     const videoId = yt.videoIdFromUrl(url);
     if (!videoId) throw new Error('Link de vídeo não reconhecido.');
     return { videoId, title: await yt.fetchVideoTitle(videoId), thumbnail: yt.thumb(videoId) };
+  });
+  ipcMain.handle('projection:fallback', (_e, videoId) => openWatchFallback(videoId));
+  // Exportar/importar a configuração (abas + itens + ajustes) para outra
+  // igreja usar igual. Não vai login/cookie nenhum no arquivo.
+  ipcMain.handle('config:export', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(operatorWin, {
+      title: 'Exportar minhas abas do Adorador',
+      defaultPath: 'adorador-config.json',
+      filters: [{ name: 'Configuração do Adorador', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return null;
+    const data = {
+      app: 'adorador', kind: 'config', version: 1,
+      exportedAt: new Date().toISOString(),
+      theme: library.theme, settings: library.settings || {},
+      tabs: library.tabs,
+    };
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+    return filePath;
+  });
+  ipcMain.handle('config:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
+      title: 'Importar configuração do Adorador',
+      properties: ['openFile'],
+      filters: [{ name: 'Configuração do Adorador', extensions: ['json'] }],
+    });
+    if (canceled || !filePaths.length) return null;
+    const data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    const clean = sanitizeConfig(data);
+    if (!clean) throw new Error('Este arquivo não é uma configuração válida do Adorador.');
+    return clean; // quem confirma e aplica é a tela do operador
   });
   ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
 

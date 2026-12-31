@@ -52,5 +52,5 @@
     "start": "electron .",
     "test": "node --check src/main.js && node --check src/preload.js && node --check src/lib/youtube.js && node --check src/lib/remote-server.js && node --check src/operator.js && node --check src/projection.js && node --check src/remote.js && node test/smoke.js"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
