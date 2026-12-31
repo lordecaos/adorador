@@ -1,0 +1,163 @@
+'use strict';
+const $ = (s) => document.querySelector(s);
+let library = null;
+let activeTabId = null;
+let playback = { mode: 'welcome', item: null, tabId: null, index: -1 };
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const activeTab = () => library.tabs.find((t) => t.id === activeTabId) || library.tabs[0];
+const status = (msg) => { $('#status').textContent = msg; };
+
+async function save() { library = await window.adorador.saveLibrary(library); }
+
+function render() {
+  document.body.classList.toggle('light', library.theme === 'light');
+  $('#themeBtn').textContent = library.theme === 'light' ? '🌙 Escuro' : '☀️ Claro';
+  const tabs = $('#tabs');
+  tabs.innerHTML = '';
+  for (const tab of library.tabs) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
+    el.textContent = `${tab.name} (${tab.items.length})`;
+    el.title = 'Clique para abrir · clique com botão direito para renomear/apagar';
+    el.onclick = () => { activeTabId = tab.id; render(); };
+    el.oncontextmenu = async (e) => {
+      e.preventDefault();
+      const name = prompt('Nome da aba (apague o texto e confirme para excluir a aba):', tab.name);
+      if (name === null) return;
+      if (!name.trim()) {
+        if (library.tabs.length === 1) return alert('Precisa existir pelo menos uma aba.');
+        if (!confirm(`Apagar a aba "${tab.name}" e seus ${tab.items.length} itens?`)) return;
+        library.tabs = library.tabs.filter((t) => t.id !== tab.id);
+        activeTabId = library.tabs[0].id;
+      } else tab.name = name.trim();
+      await save(); render();
+    };
+    tabs.appendChild(el);
+  }
+  const add = document.createElement('button');
+  add.textContent = '+ Nova aba';
+  add.onclick = async () => {
+    const name = prompt('Nome da nova aba (ex.: Jovens):');
+    if (!name || !name.trim()) return;
+    const tab = { id: uid(), name: name.trim(), items: [] };
+    library.tabs.push(tab); activeTabId = tab.id;
+    await save(); render();
+  };
+  tabs.appendChild(add);
+
+  const q = $('#search').value.trim().toLowerCase();
+  const tab = activeTab();
+  const box = $('#items');
+  box.innerHTML = '';
+  const shown = tab.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => !q || item.title.toLowerCase().includes(q))
+    .slice(0, 200);
+  if (!shown.length) box.innerHTML = '<p class="muted">Nenhum item aqui ainda. Importe uma playlist ou adicione um vídeo.</p>';
+  for (const { item, index } of shown) {
+    const el = document.createElement('div');
+    const onAir = playback.tabId === tab.id && playback.index === index && playback.mode === 'item';
+    el.className = 'item' + (onAir ? ' onair' : '');
+    el.innerHTML = `
+      ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : '<div style="width:96px;text-align:center;font-size:28px">📖</div>'}
+      <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : (item.duration || 'Vídeo do YouTube')}</small></div>
+      ${onAir ? '<span class="badge">NO AR</span>' : ''}
+      <button data-a="up" title="Subir">↑</button>
+      <button data-a="down" title="Descer">↓</button>
+      <button data-a="del" title="Remover">🗑</button>
+      <button data-a="play" class="primary">▶ Projetar</button>`;
+    el.querySelector('b').textContent = item.title;
+    el.querySelector('[data-a=play]').onclick = () => window.adorador.command({ type: 'project', tabId: tab.id, index });
+    el.querySelector('[data-a=del]').onclick = async () => { tab.items.splice(index, 1); await save(); render(); };
+    el.querySelector('[data-a=up]').onclick = async () => {
+      if (index === 0) return;
+      [tab.items[index - 1], tab.items[index]] = [tab.items[index], tab.items[index - 1]];
+      await save(); render();
+    };
+    el.querySelector('[data-a=down]').onclick = async () => {
+      if (index >= tab.items.length - 1) return;
+      [tab.items[index + 1], tab.items[index]] = [tab.items[index], tab.items[index + 1]];
+      await save(); render();
+    };
+    box.appendChild(el);
+  }
+  if (tab.items.length > shown.length && !q) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = `Mostrando ${shown.length} de ${tab.items.length}. Use a busca para achar os demais pelo nome ou número.`;
+    box.appendChild(p);
+  }
+  $('#nowPlaying').textContent =
+    playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
+    playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
+}
+
+async function init() {
+  library = await window.adorador.getLibrary();
+  activeTabId = library.tabs[0].id;
+  playback = await window.adorador.getPlayback();
+  render();
+  const info = await window.adorador.remoteInfo();
+  if (info && info.qr) { $('#qr').src = info.qr; $('#remoteUrl').textContent = info.url; }
+  else $('#remoteUrl').textContent = 'Controle pelo celular indisponível: ' + ((info && info.error) || 'erro desconhecido');
+}
+
+$('#search').addEventListener('input', render);
+$('#themeBtn').onclick = async () => {
+  library.theme = library.theme === 'light' ? 'dark' : 'light';
+  await save(); render();
+};
+$('#projectionBtn').onclick = () => window.adorador.openProjection();
+document.querySelectorAll('[data-cmd]').forEach((b) => {
+  b.onclick = () => window.adorador.command({ type: b.dataset.cmd });
+});
+document.querySelectorAll('[data-seek]').forEach((b) => {
+  b.onclick = () => window.adorador.command({ type: 'seek', seconds: Number(b.dataset.seek) });
+});
+$('#volume').addEventListener('input', (e) => window.adorador.command({ type: 'volume', value: Number(e.target.value) }));
+
+$('#importPlaylist').onclick = async () => {
+  const url = $('#playlistUrl').value.trim();
+  if (!url) return status('Cole primeiro o link da playlist.');
+  status('Importando playlist…');
+  try {
+    const { videos, complete } = await window.adorador.importPlaylist(url);
+    const tab = activeTab();
+    const known = new Set(tab.items.filter((i) => i.videoId).map((i) => i.videoId));
+    let added = 0;
+    for (const v of videos) {
+      if (known.has(v.videoId)) continue;
+      tab.items.push({ id: uid(), type: 'video', ...v });
+      added++;
+    }
+    await save(); render();
+    status(complete
+      ? `✅ Playlist importada: ${videos.length} vídeos (${added} novos nesta aba).`
+      : `⚠️ Importei ${videos.length} vídeos, mas o YouTube cortou a continuação. Tente importar de novo para completar.`);
+  } catch (e) { status('❌ ' + e.message); }
+};
+window.adorador.onImportProgress((n) => status(`Importando playlist… ${n} vídeos até agora`));
+
+$('#importVideo').onclick = async () => {
+  const url = $('#videoUrl').value.trim();
+  if (!url) return status('Cole primeiro o link do vídeo.');
+  try {
+    const v = await window.adorador.importVideo(url);
+    activeTab().items.push({ id: uid(), type: 'video', ...v });
+    $('#videoUrl').value = '';
+    await save(); render(); status('✅ Vídeo adicionado.');
+  } catch (e) { status('❌ ' + e.message); }
+};
+
+$('#addText').onclick = async () => {
+  const title = prompt('Título (ex.: Provai e Vede):');
+  if (!title) return;
+  const text = prompt('Texto que aparece na projeção (versículo/aviso):');
+  if (!text) return;
+  activeTab().items.push({ id: uid(), type: 'text', title, text });
+  await save(); render();
+};
+
+window.adorador.onPlayback((p) => { playback = p; render(); });
+init();
