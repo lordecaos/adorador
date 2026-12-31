@@ -19,7 +19,7 @@ function createState() {
   return {
     mode: 'welcome', item: null, next: null, tabId: null, groupId: null,
     index: -1, playing: false, volume: 100, muted: false, queue: [],
-    bible: null, screen: null, playSeq: 0, endedSeq: -1,
+    bible: null, screen: null, service: null, playSeq: 0, endedSeq: -1,
   };
 }
 
@@ -40,6 +40,7 @@ function project(state, ref, listFor) {
   state.mode = 'item';
   state.bible = null;
   state.screen = null;
+  state.service = null;
   state.tabId = ref.tabId;
   state.groupId = ref.groupId || null;
   state.index = ref.index;
@@ -94,9 +95,24 @@ function removeFromQueue(state, queueIndex, listFor) {
   refreshNext(state, listFor);
 }
 
+// Reordenar a fila arrastando (PC) ou com setas (celular): move o item
+// de `from` para `to`, sem perder nem duplicar ninguém.
+function moveInQueue(state, from, to, listFor) {
+  const queue = state.queue || [];
+  if (from < 0 || from >= queue.length) return false;
+  const target = Math.max(0, Math.min(queue.length - 1, to));
+  if (target === from) return false;
+  const next = queue.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(target, 0, moved);
+  state.queue = next;
+  refreshNext(state, listFor);
+  return true;
+}
+
 function clearQueue(state, listFor) {
   state.queue = [];
   refreshNext(state, listFor);
 }
 
-module.exports = { createState, project, enqueue, next, ended, removeFromQueue, clearQueue, refreshNext };
+module.exports = { createState, project, enqueue, next, ended, removeFromQueue, clearQueue, moveInQueue, refreshNext };

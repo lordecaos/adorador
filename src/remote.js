@@ -12,6 +12,39 @@ document.querySelectorAll('[data-seek]').forEach((b) => {
 let navTabId = null;
 let navGroupId = null;
 let lastState = null;
+let queueOpen = false; // fila recolhida; abre no botão
+
+// Igual ao PC: com algo tocando, clicar numa música pergunta antes.
+function askPlayChoice(title) {
+  return new Promise((resolve) => {
+    const dlg = document.querySelector('#choiceDialog');
+    document.querySelector('#choiceTitle').textContent = title;
+    dlg.classList.remove('hidden');
+    const done = (value) => {
+      document.querySelector('#choiceNow').onclick = null;
+      document.querySelector('#choiceQueue').onclick = null;
+      document.querySelector('#choiceCancel').onclick = null;
+      dlg.classList.add('hidden');
+      resolve(value);
+    };
+    document.querySelector('#choiceNow').onclick = () => done('now');
+    document.querySelector('#choiceQueue').onclick = () => done('queue');
+    document.querySelector('#choiceCancel').onclick = () => done(null);
+  });
+}
+
+async function playEntry(entry) {
+  const p = (lastState && lastState.playback) || {};
+  if (p.mode === 'item' && p.playing) {
+    const choice = await askPlayChoice(entry.item.title);
+    if (choice === 'queue') {
+      send({ type: 'queue-add', items: [{ tabId: entry.tabId, groupId: entry.groupId, index: entry.index }] });
+      return;
+    }
+    if (choice !== 'now') return;
+  }
+  send({ type: 'project', tabId: entry.tabId, groupId: entry.groupId, index: entry.index });
+}
 
 function filterEntries(entries, q) {
   if (!q) return entries;
@@ -51,23 +84,47 @@ function render() {
   }
   const qbox = document.querySelector('#queueBox');
   const queue = p.queue || [];
-  qbox.innerHTML = queue.length ? '<h2 style="font-size:18px">⏭ Fila (' + queue.length + ')</h2>' : '';
+  document.querySelector('#queueToggle').textContent =
+    '⏭ Fila' + (queue.length ? ' (' + queue.length + ')' : '') + (queueOpen ? ' ▾' : ' ▸');
+  qbox.classList.toggle('hidden', !queueOpen);
+  qbox.innerHTML = queue.length ? '' : '<p class="muted">Fila vazia. Com algo tocando, toque numa música e escolha “Tocar em seguida”.</p>';
   queue.forEach((entry, i) => {
     const row = document.createElement('div');
     row.className = 'queueItem';
     const label = document.createElement('span');
     label.textContent = (i + 1) + '. ' + (entry.item ? entry.item.title : 'Item');
+    const up = document.createElement('button');
+    up.textContent = '↑';
+    up.title = 'Subir na fila';
+    up.onclick = () => send({ type: 'queue-move', from: i, to: i - 1 });
+    const down = document.createElement('button');
+    down.textContent = '↓';
+    down.title = 'Descer na fila';
+    down.onclick = () => send({ type: 'queue-move', from: i, to: i + 1 });
     const del = document.createElement('button');
     del.textContent = '✕';
     del.onclick = () => send({ type: 'queue-remove', queueIndex: i });
-    row.append(label, del);
+    row.append(label, up, down, del);
     qbox.appendChild(row);
   });
   document.querySelector('#now').textContent =
     p.mode === 'item' && p.item ? '▶ ' + p.item.title :
     p.mode === 'bible' && p.bible ? '📖 ' + p.bible.reference :
     p.mode === 'black' ? '⬛ Tela preta' :
-    p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name : 'Tela de boas-vindas';
+    p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name :
+    p.mode === 'service' && p.service ? '📺 ' + p.service.name + ' na TV' : 'Tela de boas-vindas';
+  document.querySelector('#serviceBox').classList.toggle('hidden', p.mode !== 'service');
+  const serviceChips = document.querySelector('#serviceChips');
+  serviceChips.innerHTML = '';
+  for (const service of s.services || []) {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = '📺 ' + service.name;
+    b.onclick = () => send({ type: 'service-open', serviceId: service.id });
+    serviceChips.appendChild(b);
+  }
+  const sortSel = document.querySelector('#sortMode');
+  if (document.activeElement !== sortSel && s.sortMode) sortSel.value = s.sortMode;
   // Telas de espera para projetar pelo celular (boas-vindas e outras).
   const screenChips = document.querySelector('#screenChips');
   screenChips.innerHTML = '';
@@ -115,13 +172,13 @@ function render() {
       const onAir = p.mode === 'item' && p.tabId === e.tabId &&
         (p.groupId || null) === (e.groupId || null) && p.index === e.index;
       b.className = 'item' + (onAir ? ' onair' : '');
-      b.textContent = (e.item.type === 'text' ? '📖 ' : '🎵 ') + e.item.title;
+      b.textContent = (e.item.type === 'text' ? '📖 ' : e.item.type === 'file' ? (e.item.kind === 'video' ? '🎬 ' : '🎵 ') : '🎵 ') + e.item.title;
       if (showOrigin) {
         const small = document.createElement('small');
         small.textContent = e.origin;
         b.appendChild(small);
       }
-      b.onclick = () => send({ type: 'project', tabId: e.tabId, groupId: e.groupId, index: e.index });
+      b.onclick = () => playEntry(e);
       const q = document.createElement('button');
       q.className = 'qbtn';
       q.textContent = '⏭';
@@ -178,6 +235,16 @@ async function refresh() {
   }
 }
 document.querySelector('#search').addEventListener('input', render);
+document.querySelector('#queueToggle').onclick = () => { queueOpen = !queueOpen; render(); };
+document.querySelector('#sortMode').addEventListener('change', (e) => {
+  // A organização escolhida no celular vale no PC também (fica salva).
+  if (lastState) lastState.sortMode = e.target.value;
+  send({ type: 'sort-mode', mode: e.target.value });
+});
+document.querySelectorAll('[data-key]').forEach((b) => {
+  b.onclick = () => send({ type: 'service-key', key: b.dataset.key });
+});
+document.querySelector('#serviceClose').onclick = () => send({ type: 'service-close' });
 document.querySelector('#volume').addEventListener('input', (e) => {
   document.querySelector('#volumeVal').textContent = e.target.value;
   send({ type: 'volume', value: Number(e.target.value) });

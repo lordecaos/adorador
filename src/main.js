@@ -20,6 +20,9 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 let operatorWin = null;
 let projectionWin = null;
 let loginWin = null;
+let serviceWin = null; // serviço de streaming aberto na TV/projeção
+let browseWin = null; // YouTube aberto dentro do programa para navegar
+let browseState = null; // { url, title, videoId, playlistId } da página atual
 let projectionFallback = false; // projeção mostrando a página do vídeo (plano B)
 let remoteInfo = null;
 
@@ -27,6 +30,10 @@ let remoteInfo = null;
 // login usam a MESMA sessão, então entrar numa conta com Premium na janela de
 // login vale para os vídeos projetados (cookies salvos neste PC).
 const YT_PARTITION = 'persist:adorador-youtube';
+// Serviços de streaming têm sessão própria e persistente (login salvo
+// neste PC), separada da do YouTube e sem o bloqueador de anúncios,
+// que poderia atrapalhar o player deles.
+const SERVICE_PARTITION = 'persist:adorador-servicos';
 const ytSession = () => session.fromPartition(YT_PARTITION);
 
 // Bloqueador de anúncios (listas EasyList/uBlock via @ghostery/adblocker,
@@ -111,6 +118,8 @@ let library = null; // { tabs: [...], theme: 'dark'|'light' }
 const dataFile = () => path.join(app.getPath('userData'), 'adorador.json');
 // Imagens/vídeos das telas de espera, copiados para a pasta do programa.
 const screensDir = () => path.join(app.getPath('userData'), 'telas');
+// Músicas/filmes do PC adicionados a uma aba, copiados para cá.
+const filesDir = () => path.join(app.getPath('userData'), 'arquivos');
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -132,7 +141,18 @@ function defaultLibrary() {
       tab('Hinário'), tab('Sábado'), tab('Domingo'), tab('Quarta'), tab('Louvor Jovem'),
     ],
     screens: [defaultScreen()],
+    services: [], // serviços de streaming adicionados pelo usuário
   };
+}
+
+// Serviços de streaming salvos (nome + endereço https). O login de cada
+// um fica na sessão persistente própria, não aqui.
+function ensureServices(lib) {
+  if (!Array.isArray(lib.services)) lib.services = [];
+  lib.services = lib.services.filter((sv) => sv && typeof sv.name === 'string' && sv.name
+    && typeof sv.url === 'string' && /^https:\/\//.test(sv.url));
+  for (const sv of lib.services) if (!sv.id) sv.id = uid();
+  return lib;
 }
 
 // A Bíblia é a PRIMEIRA aba. Biblioteca de quem já usa o programa ganha a
@@ -172,7 +192,7 @@ function loadLibrary() {
         if (!Array.isArray(t.items)) t.items = [];
         if (!Array.isArray(t.groups)) t.groups = []; // biblioteca antiga, sem álbuns
       }
-      return ensureScreens(ensureBibleTab(raw));
+      return ensureServices(ensureScreens(ensureBibleTab(raw)));
     }
   } catch { /* primeira vez */ }
   return defaultLibrary();
@@ -199,7 +219,9 @@ function persistVolume() {
 
 function applyFallbackVolume() {
   const v = Math.min(1, Math.max(0, playback.volume / 100));
-  fallbackVideoJs(`v.volume = ${v}; v.muted = ${playback.muted ? 'true' : 'false'};`);
+  const code = `v.volume = ${v}; v.muted = ${playback.muted ? 'true' : 'false'};`;
+  fallbackVideoJs(code);
+  serviceVideoJs(code);
 }
 
 function setVolume(value) {
@@ -227,8 +249,19 @@ function toggleMute() {
   return playback;
 }
 
+function withLocalUrl(item) {
+  if (!item || item.type !== 'file' || !item.file) return item;
+  const url = remoteInfo && !remoteInfo.error
+    ? `http://127.0.0.1:${remoteInfo.port}/arquivos/${encodeURIComponent(item.file)}`
+    : 'file://' + path.join(filesDir(), item.file);
+  return { ...item, url };
+}
+
 function setPlayback(patch) {
   playback = { ...playback, ...patch };
+  playback.item = withLocalUrl(playback.item);
+  playback.next = withLocalUrl(playback.next);
+  playback.queue = (playback.queue || []).map((e) => ({ ...e, item: withLocalUrl(e.item) }));
   send('playback', playback);
   return playback;
 }
@@ -320,6 +353,106 @@ function fallbackVideoJs(code) {
   ).catch(() => {});
 }
 
+function serviceVideoJs(code) {
+  if (!serviceWin || serviceWin.isDestroyed()) return;
+  serviceWin.webContents.executeJavaScript(
+    `document.querySelectorAll('video').forEach((v) => { ${code} })`, true,
+  ).catch(() => {});
+}
+
+// Serviço de streaming (Netflix, Disney+, Globoplay...) aberto em tela
+// cheia na TV/projeção, na sessão persistente própria: loga uma vez e
+// fica salvo neste PC. Sem preload: o site não enxerga o programa.
+// HONESTIDADE: Netflix/Disney+ usam proteção Widevine e o Electron não
+// traz a licença completa — pode tocar em qualidade baixa ou recusar.
+// Não há contorno de DRM aqui; o aviso aparece ao adicionar o serviço.
+function openService(service) {
+  if (!service || !/^https:\/\//.test(service.url || '')) return playback;
+  if (!serviceWin || serviceWin.isDestroyed()) {
+    const displays = screen.getAllDisplays();
+    const target = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) || displays[0];
+    serviceWin = new BrowserWindow({
+      x: target.bounds.x, y: target.bounds.y,
+      width: target.bounds.width, height: target.bounds.height,
+      title: 'Adorador — ' + service.name,
+      backgroundColor: '#000000',
+      autoHideMenuBar: true,
+      webPreferences: { partition: SERVICE_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    serviceWin.setFullScreen(true);
+    serviceWin.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https:\/\//.test(url)) {
+        return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: { partition: SERVICE_PARTITION, sandbox: true } } };
+      }
+      return { action: 'deny' };
+    });
+    serviceWin.webContents.on('dom-ready', applyFallbackVolume);
+    serviceWin.on('closed', () => {
+      serviceWin = null;
+      if (playback.mode === 'service') {
+        setPlayback({ mode: 'welcome', service: null, playing: false });
+      }
+    });
+  }
+  serviceWin.loadURL(service.url);
+  serviceWin.focus();
+  for (const ms of [1200, 3000]) setTimeout(applyFallbackVolume, ms);
+  return setPlayback({
+    mode: 'service', item: null, bible: null, screen: null, playing: true,
+    service: { id: service.id || null, name: service.name, url: service.url },
+  });
+}
+
+function closeService() {
+  if (serviceWin && !serviceWin.isDestroyed()) serviceWin.close();
+  serviceWin = null;
+}
+
+// YouTube dentro do programa: janela de navegação na mesma sessão do
+// Premium (sem preload). A tela do operador recebe a página atual e o
+// botão "Adicionar ao Adorador" manda o vídeo/playlist para a aba/álbum
+// escolhido, sem copiar link.
+function sendBrowseState() {
+  if (!browseWin || browseWin.isDestroyed()) { browseState = null; }
+  else {
+    const url = browseWin.webContents.getURL();
+    browseState = {
+      url,
+      title: browseWin.webContents.getTitle(),
+      videoId: yt.videoIdFromUrl(url),
+      playlistId: yt.playlistIdFromUrl(url),
+    };
+  }
+  if (operatorWin && !operatorWin.isDestroyed()) {
+    operatorWin.webContents.send('youtube-browse', browseState);
+  }
+  return browseState;
+}
+
+function openYoutubeBrowse() {
+  if (browseWin && !browseWin.isDestroyed()) { browseWin.focus(); return sendBrowseState(); }
+  browseWin = new BrowserWindow({
+    width: 1180, height: 780, title: 'Adorador — YouTube',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: { partition: YT_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  browseWin.loadURL('https://www.youtube.com/');
+  browseWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/(www\.)?(youtube\.com|google\.com|accounts\.google\.com)\//.test(url)) {
+      browseWin.loadURL(url);
+      return { action: 'deny' };
+    }
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-finish-load']) {
+    browseWin.webContents.on(ev, () => setTimeout(sendBrowseState, 300));
+  }
+  browseWin.on('closed', () => { browseWin = null; sendBrowseState(); });
+  return true;
+}
+
 function handleCommand(cmd) {
   // Comandos do operador e do celular passam pelo mesmo caminho.
   const type = cmd && cmd.type;
@@ -329,10 +462,59 @@ function handleCommand(cmd) {
     }
     return playback;
   }
+  // Serviço de streaming: abrir, fechar, voltar e teclas do "controle"
+  // do celular (setas/Enter/Esc na janela do serviço, como uma TV).
+  if (type === 'service-open') {
+    const service = (library.services || []).find((sv) => sv.id === cmd.serviceId)
+      || (cmd.url ? { name: cmd.name || 'Serviço', url: cmd.url } : null);
+    return openService(service);
+  }
+  if (type === 'service-close') {
+    closeService();
+    return projectScreen();
+  }
+  if (type === 'service-back') {
+    if (serviceWin && !serviceWin.isDestroyed() && serviceWin.webContents.canGoBack()) {
+      serviceWin.webContents.goBack();
+    } else {
+      closeService();
+      return projectScreen();
+    }
+    return playback;
+  }
+  if (type === 'service-key') {
+    const keys = { up: 'Up', down: 'Down', left: 'Left', right: 'Right', enter: 'Enter', escape: 'Escape', tab: 'Tab', space: 'Space' };
+    const keyCode = keys[cmd.key];
+    if (keyCode && serviceWin && !serviceWin.isDestroyed()) {
+      serviceWin.focus();
+      serviceWin.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      serviceWin.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    }
+    return playback;
+  }
+  if (type === 'sort-mode') {
+    const modes = ['auto', 'numeric', 'alpha', 'playlist', 'date'];
+    if (modes.includes(cmd.mode)) {
+      library.settings = { ...(library.settings || {}), sortMode: cmd.mode };
+      saveLibrary();
+      send('library', library);
+    }
+    return playback;
+  }
+  // Projetar outra coisa fecha o serviço que estava na TV.
+  if (['project', 'next', 'prev', 'bible', 'screen', 'welcome', 'black'].includes(type)) {
+    closeService();
+  }
   // Clicou num hino (ou próximo/anterior) sem projeção aberta: abre sozinha.
   if (['project', 'next', 'prev', 'bible', 'screen', 'welcome'].includes(type)) {
     if (!projectionWin || projectionWin.isDestroyed()) createProjection();
     else if (projectionFallback) loadProjectionPage();
+  }
+  // Play/pause/±10s também mexem no vídeo do serviço aberto.
+  if (serviceWin && !serviceWin.isDestroyed()) {
+    if (type === 'play' || (type === 'toggle' && !playback.playing)) serviceVideoJs('v.play();');
+    else if (type === 'pause' || (type === 'toggle' && playback.playing)) serviceVideoJs('v.pause();');
+    else if (type === 'seek') serviceVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
   }
   if (projectionFallback) {
     if (['black', 'welcome', 'screen'].includes(type)) loadProjectionPage();
@@ -345,6 +527,7 @@ function handleCommand(cmd) {
     case 'project': return projectIndex(cmd.tabId, cmd.groupId || null, cmd.index);
     case 'queue-add': return enqueue(cmd.items || [cmd]);
     case 'queue-remove': playbackLib.removeFromQueue(playback, cmd.queueIndex, listFor); return setPlayback({});
+    case 'queue-move': playbackLib.moveInQueue(playback, Number(cmd.from), Number(cmd.to), listFor); return setPlayback({});
     case 'queue-clear': playbackLib.clearQueue(playback, listFor); return setPlayback({});
     case 'bible': return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, screen: null, playing: false });
     case 'next': return playNext();
@@ -452,18 +635,22 @@ function sanitizeConfig(data) {
       media: null,
     });
   }
-  return ensureScreens(ensureBibleTab({
+  return ensureServices(ensureScreens(ensureBibleTab({
     theme: data.theme === 'light' ? 'light' : 'dark',
     settings: {
       adblock: !(data.settings && data.settings.adblock === false),
       volume: Math.min(100, Math.max(0, Number(data.settings && data.settings.volume) || 100)),
       muted: !!(data.settings && data.settings.muted),
-      sortMode: ['auto', 'numeric', 'alpha', 'playlist'].includes(data.settings && data.settings.sortMode)
+      sortMode: ['auto', 'numeric', 'alpha', 'playlist', 'date'].includes(data.settings && data.settings.sortMode)
         ? data.settings.sortMode : 'auto',
     },
     tabs,
     screens,
-  }));
+    services: (Array.isArray(data.services) ? data.services : [])
+      .filter((sv) => sv && typeof sv.name === 'string' && /^https:\/\//.test(sv.url || ''))
+      .slice(0, 30)
+      .map((sv) => ({ id: uid(), name: sv.name.slice(0, 60), url: String(sv.url).slice(0, 500) })),
+  })));
 }
 
 app.whenReady().then(async () => {
@@ -479,13 +666,15 @@ app.whenReady().then(async () => {
   try {
     remoteInfo = await startRemoteServer({
       mediaDir: screensDir(),
+      filesDir: filesDir(),
       getState: () => {
-        const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, thumbnail: i.thumbnail || '' }));
+        const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, kind: i.kind || '', thumbnail: i.thumbnail || '' }));
         const tab = currentTab();
         return {
           playback,
           sortMode: (library.settings && library.settings.sortMode) || 'auto',
           screens: (library.screens || []).map((s) => ({ id: s.id, name: s.name })),
+          services: (library.services || []).map((sv) => ({ id: sv.id, name: sv.name })),
           // Compatível com controle antigo + navegação completa (abas/álbuns).
           // A aba Bíblia é do operador; no celular ficam as abas de música.
           tab: tab && tab.kind !== 'bible' ? { id: tab.id, name: tab.name, items: slim(tab.items) } : null,
@@ -511,7 +700,7 @@ app.whenReady().then(async () => {
     // estado atual (operador/celular podem ter mudado depois).
     const volume = playback.volume;
     const muted = playback.muted;
-    library = ensureScreens(ensureBibleTab(next));
+    library = ensureServices(ensureScreens(ensureBibleTab(next)));
     library.settings = { ...(library.settings || {}), volume, muted };
     saveLibrary(); send('library', library);
     if (adblockEnabled() && !adblocker) setupAdblock(); else applyAdblock();
@@ -570,17 +759,30 @@ app.whenReady().then(async () => {
       filters: [{ name: 'Configuração do Adorador', extensions: ['json'] }],
     });
     if (canceled || !filePath) return null;
+    // Arquivo local do PC não viaja na configuração (é arquivo deste
+    // computador); conta quantos ficaram de fora para avisar quem exporta.
+    let localFiles = 0;
+    const stripLocal = (items) => (items || []).filter((i) => {
+      if (i && i.type === 'file') { localFiles++; return false; }
+      return true;
+    });
+    const tabs = library.tabs.map((t) => ({
+      ...t,
+      items: stripLocal(t.items),
+      groups: (t.groups || []).map((g) => ({ ...g, items: stripLocal(g.items) })),
+    }));
     const data = {
       app: 'adorador', kind: 'config', version: 3,
       exportedAt: new Date().toISOString(),
       theme: library.theme, settings: library.settings || {},
-      tabs: library.tabs,
+      tabs,
+      services: library.services || [],
       // Telas vão com título/texto; imagem/vídeo de fundo são arquivos
       // deste PC e não viajam no arquivo de configuração.
       screens: (library.screens || []).map((s) => ({ ...s, media: null })),
     };
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
-    return filePath;
+    return { filePath, localFiles };
   });
   ipcMain.handle('config:import', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
@@ -612,6 +814,31 @@ app.whenReady().then(async () => {
     fs.mkdirSync(screensDir(), { recursive: true });
     fs.copyFileSync(filePaths[0], path.join(screensDir(), file));
     return { kind, file };
+  });
+  ipcMain.handle('youtube:browse', () => openYoutubeBrowse());
+  // Arquivo local do PC (música/filme) como item: escolhido no diálogo
+  // (vários de uma vez) e COPIADO para a pasta do programa, para tocar
+  // na projeção e pelo celular mesmo se o original sair do lugar.
+  ipcMain.handle('file:pick-items', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
+      title: 'Adicionar música ou filme deste computador',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Música ou filme', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'] },
+      ],
+    });
+    if (canceled || !filePaths.length) return [];
+    fs.mkdirSync(filesDir(), { recursive: true });
+    const audioExts = ['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'];
+    return filePaths.map((filePath) => {
+      const ext = path.extname(filePath).toLowerCase();
+      const file = uid() + ext;
+      fs.copyFileSync(filePath, path.join(filesDir(), file));
+      return {
+        id: uid(), type: 'file', kind: audioExts.includes(ext) ? 'audio' : 'video',
+        file, title: path.basename(filePath, path.extname(filePath)), duration: '',
+      };
+    });
   });
   ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
 

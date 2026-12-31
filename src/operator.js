@@ -4,6 +4,8 @@ let library = null;
 let activeTabId = null;
 let activeGroupId = null; // null = raiz da aba (cartões de álbuns + itens soltos)
 let editMode = false;
+let queueOpen = false; // fila recolhida por padrão, abre no botão
+let browseState = null; // página atual do YouTube dentro do programa
 let playback = { mode: 'welcome', item: null, tabId: null, groupId: null, index: -1 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -163,8 +165,8 @@ function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
     (playback.groupId || null) === (groupId || null) && playback.index === index;
   el.className = 'item' + (onAir ? ' onair' : '');
   el.innerHTML = `
-    ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : '<div style="width:96px;text-align:center;font-size:28px">📖</div>'}
-    <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : (item.duration || 'Vídeo do YouTube')}</small></div>
+    ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : `<div style="width:96px;text-align:center;font-size:28px">${item.type === 'file' ? (item.kind === 'audio' ? '🎵' : '🎬') : '📖'}</div>`}
+    <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : item.type === 'file' ? (item.kind === 'audio' ? 'Música deste PC' : 'Filme/vídeo deste PC') : (item.duration || 'Vídeo do YouTube')}</small></div>
     ${showOrigin ? '<span class="origin"></span>' : ''}
     ${onAir ? '<span class="badge">NO AR</span>' : ''}
     ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover">🗑</button>' : ''}
@@ -262,6 +264,32 @@ function render() {
       $('#globalSearch').value = '';
       activeTabId = tab.id; activeGroupId = null; render();
     };
+    // Arrastar a aba para mudar a ordem (a Bíblia fica fixa na frente).
+    if (tab.kind !== 'bible') {
+      el.draggable = true;
+      el.title = 'Arraste para mudar a ordem das abas';
+      el.ondragstart = (e) => {
+        e.dataTransfer.setData('text/plain', tab.id);
+        e.dataTransfer.effectAllowed = 'move';
+        el.classList.add('dragging');
+      };
+      el.ondragend = () => el.classList.remove('dragging');
+      el.ondragover = (e) => { e.preventDefault(); el.classList.add('dragover'); };
+      el.ondragleave = () => el.classList.remove('dragover');
+      el.ondrop = async (e) => {
+        e.preventDefault();
+        el.classList.remove('dragover');
+        const draggedId = e.dataTransfer.getData('text/plain');
+        if (!draggedId || draggedId === tab.id) return;
+        const from = library.tabs.findIndex((t) => t.id === draggedId);
+        const to = library.tabs.findIndex((t) => t.id === tab.id);
+        if (from < 1 || to < 1) return; // posição 0 é a Bíblia
+        const [moved] = library.tabs.splice(from, 1);
+        library.tabs.splice(to, 0, moved);
+        await save(); render();
+        status(`Aba "${moved.name}" movida.`);
+      };
+    }
     tabs.appendChild(el);
   }
   if (editMode) {
@@ -413,25 +441,53 @@ function render() {
     playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
     playback.mode === 'bible' && playback.bible ? `📖 ${playback.bible.reference}` :
     playback.mode === 'black' ? '⬛ Tela preta' :
-    playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` : 'Tela de boas-vindas';
+    playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` :
+    playback.mode === 'service' && playback.service ? `📺 ${playback.service.name} na TV/projeção` : 'Tela de boas-vindas';
+  $('#serviceTools').classList.toggle('hidden', playback.mode !== 'service');
 
   const queue = playback.queue || [];
+  $('#queueTitle').textContent = `⏭ Fila de reprodução${queue.length ? ` (${queue.length})` : ''}`;
+  $('#queueArrow').textContent = queueOpen ? '▾' : '▸';
+  $('#queueBody').classList.toggle('hidden', !queueOpen);
   const qbox = $('#queueList');
   qbox.innerHTML = queue.length ? '' : '<p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p>';
   queue.forEach((entry, i) => {
     const row = document.createElement('div');
     row.className = 'queueItem';
+    row.draggable = true;
+    row.title = 'Arraste para mudar a ordem da fila';
+    const grip = document.createElement('span');
+    grip.className = 'grip';
+    grip.textContent = '⠿';
     const label = document.createElement('span');
     label.textContent = `${i + 1}. ${entry.item ? entry.item.title : 'Item'}`;
     const del = document.createElement('button');
     del.textContent = '✕';
     del.title = 'Tirar da fila';
     del.onclick = () => window.adorador.command({ type: 'queue-remove', queueIndex: i });
-    row.append(label, del);
+    row.append(grip, label, del);
+    row.ondragstart = (e) => {
+      e.dataTransfer.setData('text/plain', String(i));
+      e.dataTransfer.effectAllowed = 'move';
+      row.classList.add('dragging');
+    };
+    row.ondragend = () => row.classList.remove('dragging');
+    row.ondragover = (e) => { e.preventDefault(); row.classList.add('dragover'); };
+    row.ondragleave = () => row.classList.remove('dragover');
+    row.ondrop = (e) => {
+      e.preventDefault();
+      row.classList.remove('dragover');
+      const from = Number(e.dataTransfer.getData('text/plain'));
+      if (Number.isInteger(from) && from !== i) {
+        window.adorador.command({ type: 'queue-move', from, to: i });
+      }
+    };
     qbox.appendChild(row);
   });
   $('#queueTools').classList.toggle('hidden', !queue.length);
   renderScreens();
+  renderServices();
+  renderBrowseDest();
 }
 
 
@@ -505,6 +561,109 @@ function renderScreens() {
   }
 }
 
+// ---- Serviços de streaming (Netflix, Disney+, Globoplay...) ----
+const KNOWN_SERVICES = [
+  { name: 'Netflix', url: 'https://www.netflix.com/', widevine: true },
+  { name: 'YouTube', url: 'https://www.youtube.com/' },
+  { name: 'Disney+', url: 'https://www.disneyplus.com/', widevine: true },
+  { name: 'Prime Video', url: 'https://www.primevideo.com/' },
+  { name: 'Globoplay', url: 'https://globoplay.globo.com/' },
+];
+
+async function addService(service) {
+  if (service.widevine && !confirm(
+    `Aviso honesto sobre o ${service.name}: ele usa uma proteção de vídeo (Widevine) ` +
+    'que este programa não traz licenciada. Pode tocar em qualidade baixa ou o ' +
+    'serviço pode recusar a reprodução aqui. Quer adicionar mesmo assim?')) return;
+  if (!Array.isArray(library.services)) library.services = [];
+  if (library.services.some((sv) => sv.url === service.url)) {
+    return status(`O serviço "${service.name}" já está na lista.`);
+  }
+  library.services.push({ id: uid(), name: service.name, url: service.url });
+  await save(); render();
+  status(`📺 Serviço "${service.name}" adicionado. Toque nele para abrir na TV/projeção e entrar na sua conta uma vez.`);
+}
+
+function renderServices() {
+  const box = $('#serviceList');
+  box.innerHTML = '';
+  for (const service of library.services || []) {
+    const row = document.createElement('div');
+    row.className = 'serviceRow';
+    const open = document.createElement('button');
+    open.className = 'open';
+    open.textContent = '📺 ' + service.name;
+    open.title = 'Abrir na TV/projeção';
+    open.onclick = () => {
+      window.adorador.command({ type: 'service-open', serviceId: service.id });
+      status(`📺 Abrindo ${service.name} na TV/projeção. Volume, pause e voltar pelo celular ou aqui.`);
+    };
+    row.appendChild(open);
+    if (editMode) {
+      const del = document.createElement('button');
+      del.textContent = '✕';
+      del.title = `Tirar ${service.name} da lista (o login continua salvo)`;
+      del.onclick = async () => {
+        if (!confirm(`Tirar "${service.name}" da lista de serviços?`)) return;
+        library.services = library.services.filter((sv) => sv.id !== service.id);
+        await save(); render();
+      };
+      row.appendChild(del);
+    }
+    box.appendChild(row);
+  }
+  const add = document.createElement('button');
+  add.textContent = '+ Adicionar serviço';
+  add.onclick = (e) => openMenu(e.currentTarget, [
+    ...KNOWN_SERVICES.map((sv) => [sv.name + (sv.widevine ? ' (pode recusar: Widevine)' : ''), () => addService(sv)]),
+    ['Outro endereço…', async () => {
+      const name = await askText('Nome do serviço (ex.: Max):');
+      if (!name || !name.trim()) return;
+      const url = await askText('Endereço do serviço (começando com https://):');
+      if (!url || !/^https:\/\//.test(url.trim())) return status('Endereço inválido: precisa começar com https://');
+      addService({ name: name.trim(), url: url.trim() });
+    }],
+  ]);
+  box.appendChild(add);
+}
+
+// ---- YouTube dentro do programa: mandar vídeo/playlist para aba/álbum ----
+function renderBrowseDest() {
+  const sel = $('#browseDest');
+  const current = sel.value;
+  sel.innerHTML = '';
+  for (const tab of library.tabs.filter((t) => t.kind !== 'bible')) {
+    const o = document.createElement('option');
+    o.value = tab.id + '|';
+    o.textContent = `Aba ${tab.name} (itens soltos)`;
+    sel.appendChild(o);
+    for (const g of tab.groups || []) {
+      const og = document.createElement('option');
+      og.value = tab.id + '|' + g.id;
+      og.textContent = `${tab.name} › álbum ${g.name}`;
+      sel.appendChild(og);
+    }
+  }
+  if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+}
+
+function browseDestination() {
+  const [tabId, groupId] = ($('#browseDest').value || '').split('|');
+  const tab = library.tabs.find((t) => t.id === tabId) || library.tabs.find((t) => t.kind !== 'bible');
+  const group = tab && groupId ? (tab.groups || []).find((g) => g.id === groupId) : null;
+  return { tab, group };
+}
+
+function renderBrowseState() {
+  const box = $('#browseNow');
+  if (!browseState || !browseState.url || browseState.url === 'about:blank') {
+    box.textContent = 'Abra o YouTube aqui dentro, ache o vídeo ou a playlist e mande direto para uma aba/álbum, sem copiar link.';
+    return;
+  }
+  const kind = browseState.playlistId ? 'playlist' : browseState.videoId ? 'vídeo' : 'página';
+  box.textContent = `Agora no YouTube (${kind}): ${browseState.title || browseState.url}`;
+}
+
 function renderYoutubeStatus(s) {
   if (!s) return;
   $('#ytStatus').textContent = s.loggedIn
@@ -517,6 +676,7 @@ async function init() {
   library = await window.adorador.getLibrary();
   if (!library.settings) library.settings = { adblock: true };
   for (const t of library.tabs) if (!Array.isArray(t.groups)) t.groups = [];
+  if (!Array.isArray(library.services)) library.services = [];
   renderYoutubeStatus(await window.adorador.youtubeStatus());
   window.adorador.onYoutubeStatus(renderYoutubeStatus);
   if (!Array.isArray(library.screens) || !library.screens.length) {
@@ -646,8 +806,14 @@ window.adorador.onProjectionStatus((msg) => { if (msg) status(msg); });
 
 $('#exportConfig').onclick = async () => {
   try {
-    const file = await window.adorador.exportConfig();
-    if (file) status('✅ Abas exportadas para ' + file + '. Mande esse arquivo para a outra igreja.');
+    const result = await window.adorador.exportConfig();
+    if (result) {
+      const file = result.filePath || result;
+      status('✅ Abas exportadas para ' + file + '. Mande esse arquivo para a outra igreja.' +
+        (result.localFiles
+          ? ` Atenção: ${result.localFiles} arquivo(s) deste PC não foram no arquivo de configuração (são arquivos locais).`
+          : ''));
+    }
   } catch (e) { status('❌ ' + e.message); }
 };
 $('#importConfig').onclick = async () => {
@@ -716,6 +882,72 @@ $('#clearGroup').onclick = async () => {
 $('#updateGroup').onclick = () => { const g = activeGroup(); if (g) updateAlbum(activeTab(), g); };
 $('#queueSkip').onclick = () => window.adorador.command({ type: 'next' });
 $('#queueClear').onclick = () => window.adorador.command({ type: 'queue-clear' });
+$('#queueToggle').onclick = () => { queueOpen = !queueOpen; render(); };
+$('#serviceBack').onclick = () => window.adorador.command({ type: 'service-back' });
+$('#serviceClose').onclick = () => window.adorador.command({ type: 'service-close' });
+
+// Arquivo local do PC como item da aba/álbum aberto.
+$('#addLocalFile').onclick = async () => {
+  try {
+    const items = await window.adorador.pickLocalFiles();
+    if (!items || !items.length) return;
+    targetList().push(...items);
+    await save(); render();
+    status(`✅ ${items.length} arquivo(s) deste PC adicionado(s) — já dá para projetar e tocar pelo celular.`);
+  } catch (e) { status('❌ ' + e.message); }
+};
+
+// YouTube dentro do programa.
+$('#browseOpen').onclick = async () => {
+  await window.adorador.openYoutubeBrowse();
+  status('▶️ YouTube aberto na janela do programa. Ache o vídeo/playlist e volte aqui para adicionar.');
+};
+window.adorador.onYoutubeBrowse((state) => { browseState = state; renderBrowseState(); });
+$('#browseAddVideo').onclick = async () => {
+  if (!browseState || !browseState.videoId) {
+    return status('Abra um vídeo na janela do YouTube primeiro (o endereço precisa ter o vídeo).');
+  }
+  const { tab, group } = browseDestination();
+  if (!tab) return;
+  try {
+    const v = await window.adorador.importVideo(browseState.url);
+    (group ? group.items : tab.items).push({ id: uid(), type: 'video', ...v });
+    await save(); render();
+    status(`✅ Vídeo "${v.title}" adicionado em ${group ? `álbum "${group.name}"` : `aba "${tab.name}"`}.`);
+  } catch (e) { status('❌ ' + e.message); }
+};
+$('#browseAddPlaylist').onclick = async () => {
+  if (!browseState || !browseState.playlistId) {
+    return status('Abra uma playlist na janela do YouTube primeiro.');
+  }
+  const { tab, group } = browseDestination();
+  if (!tab) return;
+  status('Importando a playlist do YouTube…');
+  try {
+    const { videos, complete, title } = await window.adorador.importPlaylist(browseState.url);
+    if (group) {
+      const added = window.AdoradorGroups.addVideos(group.items, videos, uid);
+      if (!group.sourceUrl) group.sourceUrl = browseState.url;
+      await save(); render();
+      status(`✅ Playlist somada ao álbum "${group.name}": ${added} vídeo(s) novo(s).`);
+    } else {
+      const name = await askText('Nome do álbum (já veio o nome da playlist — confirme ou troque):', title || '');
+      if (!name || !name.trim()) return status('Importação cancelada: o álbum precisa de um nome.');
+      window.AdoradorGroups.importPlaylistAsGroup(tab, name.trim(), videos, uid, browseState.url);
+      await save(); render();
+      status(complete
+        ? `✅ Playlist virou o álbum "${name.trim()}" na aba "${tab.name}" (${videos.length} vídeos).`
+        : `⚠️ Álbum "${name.trim()}" criado com ${videos.length} vídeos, mas o YouTube cortou a continuação. Atualize o álbum depois para completar.`);
+    }
+  } catch (e) { status('❌ ' + e.message); }
+};
+// Organização mudada pelo celular reflete aqui.
+window.adorador.onLibrary((lib) => {
+  if (!lib || !lib.settings) return;
+  library.settings = { ...(library.settings || {}), sortMode: lib.settings.sortMode };
+  $('#sortMode').value = sortMode();
+  render();
+});
 
 // ---- Bíblia no telão (só traduções de domínio público) ----
 let bibleBookData = null; // livro carregado { chapters: [{verses:[{number,text}]}] }

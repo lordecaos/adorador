@@ -109,6 +109,40 @@ assert.strictEqual(
   yt.extractPlaylistTitle(null, '<meta property="og:title" content="Provai e Vede 2027 - YouTube">'),
   'Provai e Vede 2027');
 
+// Organização por data (Provai e Vede: nome + data no fim do título).
+{
+  const entries = [
+    { item: { title: 'Provai e Vede 2027 - 27 de maio' } },
+    { item: { title: 'Provai e Vede 2027 - 3 de janeiro' } },
+    { item: { title: 'Provai e Vede - 10/04/2027' } },
+    { item: { title: 'Sem data nenhuma' } },
+  ];
+  const ordered = sortLib.sortEntries(entries, 'date').map((e) => e.item.title);
+  assert.deepStrictEqual(ordered, [
+    'Provai e Vede 2027 - 3 de janeiro',
+    'Provai e Vede - 10/04/2027',
+    'Provai e Vede 2027 - 27 de maio',
+    'Sem data nenhuma',
+  ], 'ordem por data extraída do título, sem data no fim');
+  assert.strictEqual(sortLib.effectiveMode(entries.slice(0, 3), 'auto'), 'date',
+    'automático: maioria com data = por data (antes do número do ano)');
+  assert.strictEqual(sortLib.titleDate('Novo Hinário - Hino 297'), null, 'hino não vira data');
+}
+// Reordenar a fila (arrastar no PC / setas no celular).
+{
+  const lists = { 't|': [{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }] };
+  const listFor = (tabId, groupId) => lists[tabId + '|' + (groupId || '')] || null;
+  const st = playbackLib.createState();
+  playbackLib.enqueue(st, [0, 1, 2, 3].map((index) => ({ tabId: 't', groupId: null, index })), listFor);
+  assert.ok(playbackLib.moveInQueue(st, 3, 0, listFor), 'arrastar o último para a frente');
+  assert.deepStrictEqual(st.queue.map((e) => e.item.title), ['D', 'A', 'B', 'C']);
+  assert.strictEqual(st.next.title, 'D', 'próximo acompanha a nova ordem');
+  assert.ok(playbackLib.moveInQueue(st, 0, 1, listFor), 'seta para baixo no celular');
+  assert.deepStrictEqual(st.queue.map((e) => e.item.title), ['A', 'D', 'B', 'C']);
+  assert.strictEqual(playbackLib.moveInQueue(st, 9, 0, listFor), false, 'índice inválido não quebra');
+  assert.strictEqual(st.queue.length, 4, 'ninguém some ao reordenar');
+}
+
 assert.strictEqual(yt.playlistIdFromUrl('https://www.youtube.com/playlist?list=PLabc123456789'), 'PLabc123456789');
 assert.strictEqual(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 assert.strictEqual(yt.videoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx'), 'dQw4w9WgXcQ');
@@ -126,6 +160,7 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   fs0.writeFileSync(path0.join(mediaDir, 'fundo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   const { server, url } = await startRemoteServer({
     mediaDir,
+    filesDir: path0.join(mediaDir, 'arquivos'),
     getState: () => ({ playback: { mode: 'welcome' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
     onCommand: (cmd) => { lastCommand = cmd; },
   }, 0);
@@ -147,9 +182,14 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.strictEqual(state.tabs[0].groups[0].name, 'Adoradores 1', 'estado do celular traz álbuns');
   assert.strictEqual(state.sortMode, 'numeric', 'estado do celular traz a organização');
   assert.strictEqual(state.screens[0].name, 'Boas-vindas', 'estado do celular traz as telas');
+  fs0.mkdirSync(path0.join(mediaDir, 'arquivos'), { recursive: true });
+  fs0.writeFileSync(path0.join(mediaDir, 'arquivos', 'filme.mp4'), Buffer.alloc(1000, 7));
   const media = await fetch(base + '/media/fundo.png');
   assert.ok(media.ok && (media.headers.get('content-type') || '').includes('image/png'),
     'mídia da tela de espera servida');
+  const localRange = await fetch(base + '/arquivos/filme.mp4', { headers: { range: 'bytes=100-199' } });
+  assert.strictEqual(localRange.status, 206, 'arquivo local aceita Range (avançar no filme)');
+  assert.strictEqual((await localRange.arrayBuffer()).byteLength, 100, 'Range devolve só o trecho pedido');
   const traversal = await fetch(base + '/media/..%2Fmain.js');
   assert.strictEqual(traversal.status, 404, 'mídia não sai da pasta das telas');
   const sortJs = await (await fetch(base + '/lib/sort.js')).text();
@@ -207,6 +247,34 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.ok(operatorJs.includes('title ||'), 'nome da playlist sugerido ao importar álbum');
   assert.ok(remote.includes('screenChips') || remoteHtml.includes('screenChips'),
     'telas de espera no celular');
+  // v0.7.0: celular igual ao PC, fila recolhível, abas arrastáveis,
+  // arquivo local, serviços, YouTube interno e organização por data.
+  assert.ok(remote.includes('askPlayChoice') && remoteHtml.includes('choiceDialog'),
+    'celular pergunta tocar agora/em seguida');
+  assert.ok(remoteHtml.includes('queueToggle') && operatorHtml.includes('queueToggle'),
+    'fila recolhível no celular e no PC');
+  assert.ok(remote.includes('queue-move') && operatorJs.includes('queue-move'),
+    'reordenar a fila no celular (setas) e no PC (arrastar)');
+  assert.ok(operatorJs.includes('el.draggable = true') && operatorJs.includes("tab.kind !== 'bible'"),
+    'arrastar abas, Bíblia fixa na frente');
+  assert.ok(mainJs.includes('file:pick-items') && operatorJs.includes('pickLocalFiles'),
+    'adicionar arquivo local do PC');
+  assert.ok(projJs.includes('applyLocalItem') && projJs.includes('localVideo'),
+    'projeção toca arquivo local com fim avisando a fila');
+  assert.ok(mainJs.includes('localFiles') && operatorJs.includes('não foram no arquivo'),
+    'exportar avisa que arquivo local não viaja');
+  assert.ok(operatorJs.includes('KNOWN_SERVICES') && operatorJs.includes('Widevine'),
+    'adicionar serviço com aviso honesto do Widevine');
+  assert.ok(mainJs.includes('openService') && mainJs.includes('SERVICE_PARTITION'),
+    'serviço abre na TV em sessão persistente própria');
+  assert.ok(remote.includes('service-open') && remoteHtml.includes('data-key'),
+    'celular abre serviço e usa setas/OK como controle');
+  assert.ok(mainJs.includes('openYoutubeBrowse') && operatorJs.includes('browseAddPlaylist'),
+    'YouTube dentro do programa manda vídeo/playlist para aba/álbum');
+  assert.ok(remoteHtml.includes('value="date"') && operatorHtml.includes('value="date"'),
+    'organização por data no celular e no PC');
+  assert.ok(mainJs.includes("case 'queue-move'") && mainJs.includes("'sort-mode'"),
+    'comandos de reordenar fila e organização no processo principal');
   server.close();
   console.log('smoke ok — url LAN seria', url);
 })().catch((e) => { console.error(e); process.exit(1); });

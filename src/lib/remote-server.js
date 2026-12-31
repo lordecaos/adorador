@@ -42,7 +42,9 @@ const MEDIA_TYPES = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
-  '.m4v': 'video/x-m4v',
+  '.m4v': 'video/x-m4v', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.aac': 'audio/aac',
 };
 
 /**
@@ -51,6 +53,8 @@ const MEDIA_TYPES = {
  * @param {(cmd: object) => void} hooks.onCommand  comando vindo do celular
  * @param {string} [hooks.mediaDir]  pasta das mídias das telas de espera
  *   (imagem/vídeo escolhidos pelo usuário), servida em /media/<arquivo>
+ * @param {string} [hooks.filesDir]  pasta dos arquivos locais do PC
+ *   (música/filme adicionados a uma aba), servida em /arquivos/<arquivo>
  */
 function startRemoteServer(hooks, port = 4780) {
   const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
@@ -67,18 +71,40 @@ function startRemoteServer(hooks, port = 4780) {
       '/projection': ['projection.html', 'text/html; charset=utf-8'],
       '/projection.js': ['projection.js', 'text/javascript; charset=utf-8'],
     };
-    // Mídia das telas de espera (imagem/vídeo de fundo), copiada para a
+    // Mídia das telas de espera e arquivos locais do PC, copiados para a
     // pasta do programa. Só nome de arquivo simples, sem sair da pasta.
-    if (url.pathname.startsWith('/media/') && hooks.mediaDir) {
-      const name = decodeURIComponent(url.pathname.slice('/media/'.length));
+    // Com suporte a Range: filme grande não carrega inteiro na memória e
+    // dá para avançar/voltar na projeção.
+    const serveLocal = (dir, prefix) => {
+      const name = decodeURIComponent(url.pathname.slice(prefix.length));
       const type = MEDIA_TYPES[path.extname(name).toLowerCase()];
       if (!type || name !== path.basename(name)) return send(404, 'text/plain', 'não encontrado');
-      try {
-        const body = fs.readFileSync(path.join(hooks.mediaDir, name));
-        res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
-        return res.end(body);
-      } catch { return send(404, 'text/plain', 'não encontrado'); }
-    }
+      const file = path.join(dir, name);
+      let stat;
+      try { stat = fs.statSync(file); } catch { return send(404, 'text/plain', 'não encontrado'); }
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (range && (range[1] || range[2])) {
+        let start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]));
+        let end = range[1] && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1;
+        if (start > end || start >= stat.size) {
+          res.writeHead(416, { 'content-range': `bytes */${stat.size}` });
+          return res.end();
+        }
+        res.writeHead(206, {
+          'content-type': type, 'cache-control': 'no-store', 'accept-ranges': 'bytes',
+          'content-range': `bytes ${start}-${end}/${stat.size}`,
+          'content-length': end - start + 1,
+        });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+      res.writeHead(200, {
+        'content-type': type, 'cache-control': 'no-store',
+        'accept-ranges': 'bytes', 'content-length': stat.size,
+      });
+      return fs.createReadStream(file).pipe(res);
+    };
+    if (url.pathname.startsWith('/media/') && hooks.mediaDir) return serveLocal(hooks.mediaDir, '/media/');
+    if (url.pathname.startsWith('/arquivos/') && hooks.filesDir) return serveLocal(hooks.filesDir, '/arquivos/');
     if (files[url.pathname]) {
       try { return send(200, files[url.pathname][1], read(files[url.pathname][0])); }
       catch (e) { return send(500, 'text/plain; charset=utf-8', 'erro ao ler arquivo: ' + e.message); }

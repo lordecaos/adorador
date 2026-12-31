@@ -66,6 +66,12 @@
   #biblePreview p{margin:0 0 6px}
   .volrow{display:flex;align-items:center;gap:8px}
   .volrow input{flex:1}
+  .tab{cursor:grab}.tab.dragging{opacity:.45}.tab.dragover{outline:2px dashed var(--accent)}
+  .queueHead{display:flex;align-items:center;gap:8px;width:100%;text-align:left}
+  .queueItem{cursor:grab}.queueItem.dragging{opacity:.45}.queueItem.dragover{outline:2px dashed var(--accent)}
+  .queueItem .grip{color:var(--muted);flex:0 0 auto}
+  .serviceRow{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+  .serviceRow .open{flex:1;text-align:left}
 </style>
 </head>
 <body>
@@ -91,6 +97,7 @@
         <option value="numeric">Organizar: por número</option>
         <option value="alpha">Organizar: alfabética</option>
         <option value="playlist">Organizar: ordem da playlist</option>
+        <option value="date">Organizar: por data (ex.: Provai e Vede)</option>
       </select>
     </div>
     <div id="editTools" class="hidden">
@@ -102,6 +109,7 @@
       <div class="row">
         <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
         <button id="importVideo">Adicionar vídeo</button>
+        <button id="addLocalFile">📁 Arquivo deste PC (música/filme)</button>
         <button id="addText">Adicionar versículo/aviso</button>
         <button id="newGroup">+ Novo álbum</button>
       </div>
@@ -151,11 +159,16 @@
       <input id="volume" type="range" min="0" max="100" value="100">
     </div>
     <div id="queuePanel">
-      <h3>⏭ Fila de reprodução</h3>
-      <div id="queueList"><p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p></div>
-      <div class="row hidden" id="queueTools">
-        <button id="queueSkip" class="primary">Pular para o próximo ⏭</button>
-        <button id="queueClear">Limpar fila</button>
+      <button class="queueHead" id="queueToggle" title="Mostrar/esconder a fila">
+        <b id="queueTitle">⏭ Fila de reprodução</b><span class="sp" style="flex:1"></span><span id="queueArrow">▸</span>
+      </button>
+      <div id="queueBody" class="hidden">
+        <div id="queueList"><p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p></div>
+        <div class="row hidden" id="queueTools">
+          <button id="queueSkip" class="primary">Pular para o próximo ⏭</button>
+          <button id="queueClear">Limpar fila</button>
+        </div>
+        <p class="muted">Arraste um item da fila para mudar a ordem.</p>
       </div>
     </div>
     <div id="screensPanel">
@@ -175,6 +188,32 @@
       </div>
       <p class="muted">Modo edição ligado: renomear/excluir abas e álbuns, criar aba/álbum
         e importar conteúdo. Toque em ⚙ Configurações de novo para voltar ao uso normal.</p>
+    </div>
+    <hr>
+    <h3>📺 Serviços de streaming</h3>
+    <div id="serviceList"></div>
+    <div class="row hidden" id="serviceTools">
+      <button id="serviceBack">⬅ Voltar</button>
+      <button id="serviceClose">✕ Fechar serviço</button>
+    </div>
+    <p class="muted">Abre o serviço em tela cheia na TV/projeção, com o login salvo
+      neste PC; volume, mudo, pause e as setas do celular controlam sem levantar do sofá.
+      <b>Aviso honesto:</b> Netflix e Disney+ usam uma proteção (Widevine) que este
+      programa não traz licenciada — pode tocar em qualidade baixa ou o serviço pode
+      recusar. Não é defeito da sua conta.</p>
+    <hr>
+    <h3>▶️ YouTube dentro do programa</h3>
+    <p class="muted" id="browseNow">Abra o YouTube aqui dentro, ache o vídeo ou a
+      playlist e mande direto para uma aba/álbum, sem copiar link.</p>
+    <div class="row">
+      <button id="browseOpen" class="primary">Abrir o YouTube</button>
+    </div>
+    <div class="row">
+      <select id="browseDest" title="Para onde vai o vídeo/playlist" style="flex:1"></select>
+    </div>
+    <div class="row">
+      <button id="browseAddVideo">➕ Adicionar vídeo atual</button>
+      <button id="browseAddPlaylist">➕ Adicionar playlist como álbum</button>
     </div>
     <hr>
     <h3>▶️ YouTube Premium e anúncios</h3>

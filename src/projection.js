@@ -25,11 +25,47 @@ let desiredMuted = false;
 let endedSentForSeq = -1;  // já avisamos o fim deste item (uma vez só)
 
 const $ = (s) => document.querySelector(s);
-const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen'];
+const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen', '#localScreen'];
 
 function show(id) {
   for (const el of SCREENS) $(el).classList.toggle('hidden', el !== id);
   $('#playerWrap').style.visibility = id && id !== '#loading' ? 'hidden' : 'visible';
+  if (id !== '#localScreen') {
+    const lv = $('#localVideo');
+    if (lv && !lv.paused) lv.pause();
+  }
+}
+
+// Arquivo local do PC (música/filme): toca no <video> da própria
+// projeção, com volume/mudo/±10s do operador e do celular, e avisa o
+// fim para a fila avançar igual ao vídeo do YouTube.
+let localFileKey = null;
+function applyLocalItem(p) {
+  clearWatchdog();
+  postToPlayer('pauseVideo');
+  const video = $('#localVideo');
+  const isAudio = p.item.kind === 'audio';
+  $('#localAudio').classList.toggle('hidden', !isAudio);
+  video.style.visibility = isAudio ? 'hidden' : 'visible';
+  $('#localTitle').textContent = p.item.title || '';
+  const key = p.item.file || p.item.url || '';
+  if (key !== localFileKey) {
+    localFileKey = key;
+    video.src = p.item.url || '';
+    video.onended = () => reportEnded();
+    video.onerror = () => {
+      $('#textTitle').textContent = 'Não consegui tocar este arquivo';
+      $('#textBody').textContent = 'O formato pode não ser aceito pelo programa (MP4/WebM e MP3/WAV funcionam melhor).';
+      show('#textScreen');
+      report('⚠️ Arquivo local não tocou: ' + (p.item.title || key));
+    };
+  }
+  video.volume = Math.min(1, Math.max(0, desiredVolume / 100));
+  video.muted = desiredMuted;
+  show('#localScreen');
+  if (p.playing) {
+    video.play().then(() => report('▶ Arquivo do PC tocando na projeção.')).catch(() => {});
+  } else if (!video.paused) video.pause();
 }
 
 function report(message) {
@@ -192,6 +228,10 @@ function apply(p) {
   if (p.mode === 'black') {
     clearWatchdog(); show('#black'); postToPlayer('pauseVideo'); return;
   }
+  if (p.mode === 'service') {
+    // O serviço está numa janela própria por cima; aqui só pausa.
+    clearWatchdog(); postToPlayer('pauseVideo'); return;
+  }
   if (p.mode === 'bible' && p.bible) {
     clearWatchdog();
     $('#bibleRef').textContent = p.bible.reference || '';
@@ -242,6 +282,7 @@ function apply(p) {
     postToPlayer('pauseVideo');
     return;
   }
+  if (p.item.type === 'file') { applyLocalItem(p); return; }
   if (!p.item.videoId) {
     $('#textTitle').textContent = 'Item sem vídeo';
     $('#textBody').textContent = 'Este item não tem link de vídeo do YouTube.';
@@ -291,12 +332,20 @@ function apply(p) {
 if (window.adorador) {
   window.adorador.onPlayback(apply);
   window.adorador.onSeek((seconds) => {
+    if (current.item && current.item.type === 'file') {
+      const lv = $('#localVideo');
+      lv.currentTime = Math.max(0, lv.currentTime + seconds);
+      return;
+    }
     postToPlayer('seekTo', [Math.max(0, currentTime + seconds), true]);
   });
   window.adorador.onVolume((payload) => {
     if (typeof payload === 'number') syncVolume({ volume: payload });
     else syncVolume(payload);
     applyVolume();
+    const lv = $('#localVideo');
+    lv.volume = Math.min(1, Math.max(0, desiredVolume / 100));
+    lv.muted = desiredMuted;
   });
   window.adorador.getPlayback().then(apply).catch((e) => {
     $('#textTitle').textContent = 'Erro na projeção';
