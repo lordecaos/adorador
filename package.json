@@ -1,1 +1,55 @@
-{"author":"Lucas","build":{"appId":"br.igreja.adorador","files":["src/**/*","assets/icon.png","assets/icon.svg","package.json"],"nsis":{"allowToChangeInstallationDirectory":true,"createDesktopShortcut":true,"createStartMenuShortcut":true,"oneClick":false,"shortcutName":"Adorador"},"productName":"Adorador","win":{"icon":"assets/icon.png","target":[{"arch":["x64"],"target":"nsis"}]}},"dependencies":{"qrcode":"^1.5.4"},"description":"Programa gratuito de louvor e projeção para igrejas: playlists do YouTube, abas por culto, projeção limpa e controle pelo celular.","devDependencies":{"electron":"^33.2.1","electron-builder":"^25.1.8"},"license":"MIT","main":"src/main.js","name":"adorador","scripts":{"dist":"npm run icon && electron-builder --win nsis --x64","icon":"python scripts/make-icon.py","start":"electron .","test":"node --check src/main.js && node --check src/preload.js && node --check src/lib/youtube.js && node --check src/lib/remote-server.js && node --check src/operator.js && node --check src/projection.js && node --check src/remote.js && node test/smoke.js"},"version":"0.1.0"}
+{
+  "author": {
+    "name": "Lucas",
+    "email": "lucasalan360@gmail.com"
+  },
+  "build": {
+    "appId": "br.igreja.adorador",
+    "files": [
+      "src/**/*",
+      "assets/icon.png",
+      "assets/icon.svg",
+      "package.json"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "Adorador",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    },
+    "productName": "Adorador",
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        }
+      ]
+    },
+    "npmRebuild": false
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "description": "Programa gratuito de louvor e projeção para igrejas: playlists do YouTube, abas por culto, projeção limpa e controle pelo celular.",
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "license": "MIT",
+  "main": "src/main.js",
+  "name": "adorador",
+  "scripts": {
+    "dist": "npm run icon && node scripts/build.js",
+    "icon": "python scripts/make-icon.py",
+    "start": "electron .",
+    "test": "node --check src/main.js && node --check src/preload.js && node --check src/lib/youtube.js && node --check src/lib/remote-server.js && node --check src/operator.js && node --check src/projection.js && node --check src/remote.js && node test/smoke.js"
+  },
+  "version": "0.1.0"
+}
