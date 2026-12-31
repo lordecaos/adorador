@@ -21,7 +21,7 @@ async function save() { library = await window.adorador.saveLibrary(library); }
 // window.prompt() (devolve null sem mostrar nada) e o <dialog> nativo
 // não deixava digitar no PC do Lucas — por isso overlay próprio, com
 // foco garantido no campo e OK vazio avisando sem fechar.
-function askText(title, initial = '', { multiline = false } = {}) {
+function askText(title, initial = '', { multiline = false, allowEmpty = false } = {}) {
   return new Promise((resolve) => {
     const dlg = $('#askDialog');
     const input = multiline ? $('#askText') : $('#askInput');
@@ -39,7 +39,7 @@ function askText(title, initial = '', { multiline = false } = {}) {
       resolve(value);
     };
     const confirm = () => {
-      if (!input.value.trim()) {
+      if (!allowEmpty && !input.value.trim()) {
         $('#askError').textContent = 'Digite um nome para continuar (ou toque em Cancelar).';
         input.focus();
         return;
@@ -152,7 +152,9 @@ function tabEntries(tab) {
   }
   return out;
 }
-const allEntries = () => library.tabs.flatMap(tabEntries);
+const allEntries = () => library.tabs.filter((t) => t.kind !== 'bible').flatMap(tabEntries);
+const sortMode = () => (library.settings && library.settings.sortMode) || 'auto';
+const sorted = (entries) => window.AdoradorSort.sortEntries(entries, sortMode());
 
 function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
   const { item, index, tabId, groupId, list } = entry;
@@ -226,9 +228,9 @@ function render() {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
     const label = document.createElement('span');
-    label.textContent = `${tab.name} (${tabCount(tab)})`;
+    label.textContent = tab.kind === 'bible' ? `📖 ${tab.name}` : `${tab.name} (${tabCount(tab)})`;
     el.appendChild(label);
-    if (editMode) {
+    if (editMode && tab.kind !== 'bible') {
       const rename = document.createElement('button');
       rename.textContent = '✎';
       rename.title = `Renomear a aba "${tab.name}"`;
@@ -289,6 +291,13 @@ function render() {
     ? `Importar/adicionar agora entra dentro do álbum "${group.name}".`
     : 'Importar playlist entra como itens soltos nesta aba; "Importar como álbum" cria um cartão (ex.: Adoradores 1) com as músicas dentro.';
 
+  const globalQEarly = $('#globalSearch').value.trim().toLowerCase();
+  const isBibleTab = tab.kind === 'bible' && !globalQEarly;
+  $('#biblePanel').classList.toggle('hidden', !isBibleTab);
+  $('#content').classList.toggle('hidden', isBibleTab);
+  $('#searchRow').classList.toggle('hidden', isBibleTab);
+  if (isBibleTab) $('#editTools').classList.add('hidden');
+
   const box = $('#content');
   box.innerHTML = '';
   const globalQ = $('#globalSearch').value.trim().toLowerCase();
@@ -298,15 +307,15 @@ function render() {
     const h = document.createElement('h3');
     h.textContent = '🔎 Resultados em todas as abas';
     box.appendChild(h);
-    renderItems(box, filterEntries(allEntries(), globalQ), { showOrigin: true });
+    renderItems(box, /^\d+$/.test(globalQ) ? filterEntries(allEntries(), globalQ) : sorted(filterEntries(allEntries(), globalQ)), { showOrigin: true });
   } else if (group) {
     const entries = group.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: group.id, origin: `${tab.name} › ${group.name}`, list: group.items,
     }));
-    renderItems(box, filterEntries(entries, q), { reorder: !q });
+    renderItems(box, q && !/^\d+$/.test(q) ? sorted(filterEntries(entries, q)) : (q ? filterEntries(entries, q) : sorted(entries)), { reorder: !q && sortMode() === 'playlist' });
   } else if (q) {
     // Busca dentro da aba alcança itens soltos e álbuns, mostrando a origem.
-    renderItems(box, filterEntries(tabEntries(tab), q), { showOrigin: true });
+    renderItems(box, /^\d+$/.test(q) ? filterEntries(tabEntries(tab), q) : sorted(filterEntries(tabEntries(tab), q)), { showOrigin: true });
   } else {
     if ((tab.groups || []).length) {
       const grid = document.createElement('div');
@@ -391,7 +400,7 @@ function render() {
       const entries = tab.items.map((item, index) => ({
         item, index, tabId: tab.id, groupId: null, origin: tab.name, list: tab.items,
       }));
-      renderItems(box, entries, { reorder: true });
+      renderItems(box, sorted(entries), { reorder: sortMode() === 'playlist' });
     }
   }
 
@@ -403,7 +412,8 @@ function render() {
   $('#nowPlaying').textContent =
     playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
     playback.mode === 'bible' && playback.bible ? `📖 ${playback.bible.reference}` :
-    playback.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
+    playback.mode === 'black' ? '⬛ Tela preta' :
+    playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` : 'Tela de boas-vindas';
 
   const queue = playback.queue || [];
   const qbox = $('#queueList');
@@ -421,6 +431,78 @@ function render() {
     qbox.appendChild(row);
   });
   $('#queueTools').classList.toggle('hidden', !queue.length);
+  renderScreens();
+}
+
+
+// ---- Telas de espera (boas-vindas e outras, com imagem/vídeo de fundo) ----
+function renderScreens() {
+  const box = $('#screenList');
+  box.innerHTML = '';
+  for (const screen of library.screens || []) {
+    const row = document.createElement('div');
+    row.className = 'queueItem';
+    const label = document.createElement('span');
+    label.textContent = (screen.media ? (screen.media.kind === 'video' ? '🎬 ' : '🖼️ ') : '🔥 ') + screen.name;
+    const show = document.createElement('button');
+    show.className = 'primary';
+    show.textContent = 'Projetar';
+    show.onclick = () => {
+      window.adorador.command({ type: 'screen', screenId: screen.id });
+      status(`🖼️ Projetando a tela "${screen.name}".`);
+    };
+    row.append(label, show);
+    if (editMode) {
+      const dots = document.createElement('button');
+      dots.textContent = '⋯';
+      dots.title = 'Editar esta tela';
+      dots.onclick = (e) => openMenu(e.currentTarget, [
+        ['✎ Nome da tela', async () => {
+          const name = await askText('Nome da tela (ex.: Avisos):', screen.name);
+          if (!name || !name.trim()) return;
+          screen.name = name.trim(); await save(); render();
+        }],
+        ['✎ Título e texto', async () => {
+          const title = await askText('Título grande na projeção:', screen.title, { allowEmpty: true });
+          if (title === null) return;
+          const text = await askText('Texto abaixo do título:', screen.text, { multiline: true, allowEmpty: true });
+          if (text === null) return;
+          screen.title = title; screen.text = text; await save(); render();
+          status(`Tela "${screen.name}" atualizada.`);
+        }],
+        ['🖼️ Imagem/vídeo de fundo…', async () => {
+          try {
+            const media = await window.adorador.pickScreenMedia();
+            if (!media) return;
+            screen.media = media; await save(); render();
+            status(`Fundo da tela "${screen.name}" definido (arquivo copiado para a pasta do programa).`);
+          } catch (err) { status('❌ ' + err.message); }
+        }],
+        ...(screen.media ? [['🧹 Tirar o fundo', async () => {
+          screen.media = null; await save(); render();
+        }]] : []),
+        ...((library.screens || []).length > 1 ? [['✕ Excluir esta tela', async () => {
+          if (!confirm(`Excluir a tela "${screen.name}"?`)) return;
+          library.screens = library.screens.filter((x) => x.id !== screen.id);
+          await save(); render();
+        }]] : []),
+      ]);
+      row.appendChild(dots);
+    }
+    box.appendChild(row);
+  }
+  if (editMode) {
+    const add = document.createElement('button');
+    add.textContent = '+ Nova tela';
+    add.onclick = async () => {
+      const name = await askText('Nome da nova tela (ex.: Avisos, Oferta, Ceia):');
+      if (!name || !name.trim()) return;
+      library.screens.push({ id: uid(), name: name.trim(), title: name.trim(), text: '', media: null });
+      await save(); render();
+      status(`Tela "${name.trim()}" criada. No ⋯ dela dá para pôr título, texto e imagem/vídeo de fundo.`);
+    };
+    box.appendChild(add);
+  }
 }
 
 function renderYoutubeStatus(s) {
@@ -437,6 +519,10 @@ async function init() {
   for (const t of library.tabs) if (!Array.isArray(t.groups)) t.groups = [];
   renderYoutubeStatus(await window.adorador.youtubeStatus());
   window.adorador.onYoutubeStatus(renderYoutubeStatus);
+  if (!Array.isArray(library.screens) || !library.screens.length) {
+    library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
+  }
+  $('#sortMode').value = sortMode();
   activeTabId = library.tabs[0].id;
   playback = await window.adorador.getPlayback();
   render();
@@ -446,6 +532,10 @@ async function init() {
 }
 
 $('#search').addEventListener('input', render);
+$('#sortMode').addEventListener('change', async (e) => {
+  library.settings.sortMode = e.target.value;
+  await save(); render();
+});
 $('#globalSearch').addEventListener('input', render);
 $('#backBtn').onclick = () => { activeGroupId = null; render(); };
 $('#settingsBtn').onclick = () => {
@@ -488,15 +578,16 @@ const targetList = () => (activeGroup() ? activeGroup().items : activeTab().item
 async function importPlaylist(asGroup) {
   const url = $('#playlistUrl').value.trim();
   if (!url) return status('Cole primeiro o link da playlist.');
-  let groupName = null;
-  if (asGroup) {
-    groupName = await askText('Nome do álbum (ex.: Provai e Vede):');
-    if (!groupName || !groupName.trim()) return;
-    groupName = groupName.trim();
-  }
   status('Importando playlist…');
   try {
-    const { videos, complete } = await window.adorador.importPlaylist(url);
+    const { videos, complete, title } = await window.adorador.importPlaylist(url);
+    let groupName = null;
+    if (asGroup) {
+      // Sugere o nome que já está na playlist; é só confirmar ou trocar.
+      groupName = await askText('Nome do álbum (já veio o nome da playlist — confirme ou troque):', title || '');
+      if (!groupName || !groupName.trim()) return status('Importação cancelada: o álbum precisa de um nome.');
+      groupName = groupName.trim();
+    }
     const tab = activeTab();
     let added;
     let where;
@@ -570,7 +661,11 @@ $('#importConfig').onclick = async () => {
       'Isso SUBSTITUI suas abas atuais pelas do arquivo. ' +
       'Se quiser guardar as suas, cancele e exporte antes.')) return;
     library = config;
-    activeTabId = library.tabs[0].id;
+    if (!Array.isArray(library.screens) || !library.screens.length) {
+    library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
+  }
+  $('#sortMode').value = sortMode();
+  activeTabId = library.tabs[0].id;
     activeGroupId = null;
     await save(); render();
     status('✅ Configuração importada: suas abas agora são as do arquivo.');

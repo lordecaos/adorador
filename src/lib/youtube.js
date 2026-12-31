@@ -121,6 +121,31 @@ function extractInitialData(html) {
   throw new Error('Dados da playlist vieram incompletos.');
 }
 
+/** Título da playlist (para sugerir o nome do álbum ao importar). */
+function extractPlaylistTitle(data, html) {
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return '';
+    for (const key of ['playlistHeaderRenderer', 'playlistMetadataRenderer']) {
+      const t = n[key] && textOf(n[key].title);
+      if (t) return t;
+    }
+    for (const v of Object.values(n)) {
+      if (Array.isArray(v)) { for (const x of v) { const t = walk(x); if (t) return t; } }
+      else if (v && typeof v === 'object') { const t = walk(v); if (t) return t; }
+    }
+    return '';
+  };
+  const fromData = data ? walk(data) : '';
+  if (fromData) return fromData;
+  const m = String(html || '').match(/<meta property="og:title" content="([^"]+)"/);
+  if (m) {
+    return m[1]
+      .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/\s*-\s*YouTube\s*$/, '').trim();
+  }
+  return '';
+}
+
 async function fetchPlaylist(input, onProgress) {
   const id = playlistIdFromUrl(input);
   if (!id) throw new Error('Link de playlist não reconhecido. Cole o link completo da playlist do YouTube.');
@@ -131,7 +156,9 @@ async function fetchPlaylist(input, onProgress) {
   const apiKey = (html.match(/"INNERTUBE_API_KEY":"([^"]+)"/) || [])[1];
   const clientVersion = (html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/) || [])[1] || '2.20241201.00.00';
   const videos = [], seen = new Set();
-  let continuation = collect(extractInitialData(html), videos, seen);
+  const initialData = extractInitialData(html);
+  const title = extractPlaylistTitle(initialData, html);
+  let continuation = collect(initialData, videos, seen);
   if (onProgress) onProgress(videos.length);
   let guard = 0;
   while (continuation && apiKey && guard++ < 100) {
@@ -158,7 +185,7 @@ async function fetchPlaylist(input, onProgress) {
   if (!videos.length) {
     throw new Error('Nenhum vídeo encontrado. Confira se a playlist é pública e o link está certo.');
   }
-  return { playlistId: id, videos, complete: !continuation };
+  return { playlistId: id, title, videos, complete: !continuation };
 }
 
 async function fetchVideoTitle(videoId) {
@@ -169,4 +196,4 @@ async function fetchVideoTitle(videoId) {
   return videoId;
 }
 
-module.exports = { playlistIdFromUrl, videoIdFromUrl, thumb, fetchPlaylist, fetchVideoTitle, collect, extractInitialData };
+module.exports = { playlistIdFromUrl, videoIdFromUrl, thumb, fetchPlaylist, fetchVideoTitle, collect, extractInitialData, extractPlaylistTitle };

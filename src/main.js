@@ -10,6 +10,7 @@ const path = require('path');
 const QRCode = require('qrcode');
 const yt = require('./lib/youtube');
 const bible = require('./lib/bible');
+const playbackLib = require('./lib/playback');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -100,17 +101,67 @@ function openYoutubeLogin() {
   loginWin.on('closed', () => { loginWin = null; sendYoutubeStatus(); });
 }
 
-// Estado compartilhado (o que está no ar e a fila da aba atual).
-let playback = { mode: 'welcome', item: null, next: null, tabId: null, groupId: null, index: -1, playing: false, volume: 100, muted: false, queue: [], bible: null };
+// Estado compartilhado (o que está no ar e a fila). A lógica de fila/
+// avanço fica em lib/playback.js (testável fora do Electron).
+let playback = playbackLib.createState();
 let volumeBeforeMute = 100; // para o botão de mudo restaurar o volume anterior
 let volumeSaveTimer = null;
 let library = null; // { tabs: [...], theme: 'dark'|'light' }
 
 const dataFile = () => path.join(app.getPath('userData'), 'adorador.json');
+// Imagens/vídeos das telas de espera, copiados para a pasta do programa.
+const screensDir = () => path.join(app.getPath('userData'), 'telas');
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+function defaultScreen() {
+  return {
+    id: 'welcome', name: 'Boas-vindas', title: 'Adorador',
+    text: 'Sejam bem-vindos à casa do Senhor', media: null,
+  };
+}
 
 function defaultLibrary() {
-  const tab = (name) => ({ id: Math.random().toString(36).slice(2, 10), name, items: [], groups: [] });
-  return { theme: 'dark', settings: { adblock: true, volume: 100, muted: false }, tabs: [tab('Hinário'), tab('Quarta'), tab('Quinta'), tab('Sábado')] };
+  const tab = (name) => ({ id: uid(), name, items: [], groups: [] });
+  return {
+    theme: 'dark',
+    settings: { adblock: true, volume: 100, muted: false, sortMode: 'auto' },
+    // Abas padrão (pedido do Lucas): Bíblia primeiro, depois os cultos.
+    tabs: [
+      { id: uid(), name: 'Bíblia', kind: 'bible', items: [], groups: [] },
+      tab('Hinário'), tab('Sábado'), tab('Domingo'), tab('Quarta'), tab('Louvor Jovem'),
+    ],
+    screens: [defaultScreen()],
+  };
+}
+
+// A Bíblia é a PRIMEIRA aba. Biblioteca de quem já usa o programa ganha a
+// aba na frente sem apagar nem reordenar o que já existe; se já houver
+// uma aba Bíblia, ela só é marcada e trazida para a frente.
+function ensureBibleTab(lib) {
+  if (!Array.isArray(lib.tabs)) lib.tabs = [];
+  let bibleTab = lib.tabs.find((t) => t.kind === 'bible')
+    || lib.tabs.find((t) => /^b[ií]blia$/i.test(String(t.name || '').trim()));
+  if (!bibleTab) {
+    bibleTab = { id: uid(), name: 'Bíblia', kind: 'bible', items: [], groups: [] };
+  }
+  bibleTab.kind = 'bible';
+  if (!Array.isArray(bibleTab.items)) bibleTab.items = [];
+  if (!Array.isArray(bibleTab.groups)) bibleTab.groups = [];
+  lib.tabs = [bibleTab, ...lib.tabs.filter((t) => t !== bibleTab)];
+  return lib;
+}
+
+function ensureScreens(lib) {
+  if (!Array.isArray(lib.screens) || !lib.screens.length) lib.screens = [defaultScreen()];
+  for (const s of lib.screens) {
+    if (!s.id) s.id = uid();
+    if (typeof s.name !== 'string' || !s.name) s.name = 'Tela';
+    if (typeof s.title !== 'string') s.title = '';
+    if (typeof s.text !== 'string') s.text = '';
+    if (!s.media || !s.media.file || !['image', 'video'].includes(s.media.kind)) s.media = null;
+  }
+  return lib;
 }
 
 function loadLibrary() {
@@ -121,7 +172,7 @@ function loadLibrary() {
         if (!Array.isArray(t.items)) t.items = [];
         if (!Array.isArray(t.groups)) t.groups = []; // biblioteca antiga, sem álbuns
       }
-      return raw;
+      return ensureScreens(ensureBibleTab(raw));
     }
   } catch { /* primeira vez */ }
   return defaultLibrary();
@@ -196,47 +247,40 @@ function listFor(tabId, groupId) {
 }
 
 function projectIndex(tabId, groupId, index, itemSnapshot) {
-  const list = listFor(tabId, groupId);
-  const item = (list && list[index]) || itemSnapshot;
-  if (!item) return playback;
-  const queued = playback.queue && playback.queue[0];
-  return setPlayback({
-    mode: 'item', bible: null, tabId, groupId: groupId || null, index, item,
-    next: queued ? queued.item : ((list && list[index + 1]) || null), playing: true,
-  });
-}
-
-// Fila de reprodução: itens enfileirados tocam um depois do outro quando o
-// atual termina (ou ao pular). Cada entrada guarda uma cópia do item, para
-// a fila não quebrar se a biblioteca for editada no meio do culto.
-function queueEntry(tabId, groupId, index) {
-  const list = listFor(tabId, groupId);
-  if (!list || !list[index]) return null;
-  return { tabId, groupId: groupId || null, index, item: list[index] };
-}
-
-function refreshNext() {
-  const list = listFor(playback.tabId, playback.groupId);
-  const queued = playback.queue && playback.queue[0];
-  playback.next = queued ? queued.item : ((list && list[playback.index + 1]) || null);
-}
-
-function enqueue(refs) {
-  const entries = (refs || []).map((r) => queueEntry(r.tabId, r.groupId || null, r.index)).filter(Boolean);
-  if (!entries.length) return playback;
-  playback.queue = [...(playback.queue || []), ...entries];
-  refreshNext();
+  playbackLib.project(playback, { tabId, groupId: groupId || null, index, item: itemSnapshot }, listFor);
   return setPlayback({});
 }
 
-// Próximo: a fila manda; sem fila, segue a lista atual (álbum/aba).
+// Fila de reprodução: itens enfileirados tocam um depois do outro quando o
+// atual termina (ou ao pular). A lógica (somar à fila, pular um só,
+// ignorar aviso de fim atrasado/duplicado) fica em lib/playback.js.
+function enqueue(refs) {
+  playbackLib.enqueue(playback, refs, listFor);
+  return setPlayback({});
+}
+
 function playNext() {
-  if (playback.queue && playback.queue.length) {
-    const [head, ...rest] = playback.queue;
-    playback.queue = rest;
-    return projectIndex(head.tabId, head.groupId, head.index, head.item);
-  }
-  return projectIndex(playback.tabId, playback.groupId, playback.index + 1);
+  playbackLib.next(playback, listFor);
+  return setPlayback({});
+}
+
+// Tela de espera (boas-vindas ou outra criada pelo usuário), com imagem/
+// vídeo de fundo servido pelo servidor local.
+function projectScreen(screenId) {
+  const screens = (library && library.screens) || [];
+  const screen = screens.find((s) => s.id === screenId) || screens[0] || defaultScreen();
+  const mediaUrl = screen.media && screen.media.file
+    ? (remoteInfo && !remoteInfo.error
+      ? `http://127.0.0.1:${remoteInfo.port}/media/${encodeURIComponent(screen.media.file)}`
+      : 'file://' + path.join(screensDir(), screen.media.file))
+    : null;
+  return setPlayback({
+    mode: 'screen', bible: null, item: null, playing: false,
+    screen: {
+      id: screen.id, name: screen.name, title: screen.title, text: screen.text,
+      media: screen.media ? { kind: screen.media.kind, url: mediaUrl } : null,
+    },
+  });
 }
 
 function projectionUrl() {
@@ -286,12 +330,12 @@ function handleCommand(cmd) {
     return playback;
   }
   // Clicou num hino (ou próximo/anterior) sem projeção aberta: abre sozinha.
-  if (['project', 'next', 'prev', 'bible'].includes(type)) {
+  if (['project', 'next', 'prev', 'bible', 'screen', 'welcome'].includes(type)) {
     if (!projectionWin || projectionWin.isDestroyed()) createProjection();
     else if (projectionFallback) loadProjectionPage();
   }
   if (projectionFallback) {
-    if (['black', 'welcome'].includes(type)) loadProjectionPage();
+    if (['black', 'welcome', 'screen'].includes(type)) loadProjectionPage();
     else if (type === 'play' || (type === 'toggle' && !playback.playing)) fallbackVideoJs('v.play();');
     else if (type === 'pause' || (type === 'toggle' && playback.playing)) fallbackVideoJs('v.pause();');
     else if (type === 'seek') fallbackVideoJs(`v.currentTime = Math.max(0, v.currentTime + ${Number(cmd.seconds) || 0});`);
@@ -300,14 +344,14 @@ function handleCommand(cmd) {
   switch (type) {
     case 'project': return projectIndex(cmd.tabId, cmd.groupId || null, cmd.index);
     case 'queue-add': return enqueue(cmd.items || [cmd]);
-    case 'queue-remove': {
-      playback.queue = (playback.queue || []).filter((_, i) => i !== cmd.queueIndex);
-      refreshNext();
-      return setPlayback({});
-    }
-    case 'queue-clear': playback.queue = []; refreshNext(); return setPlayback({});
-    case 'bible': return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, playing: false });
+    case 'queue-remove': playbackLib.removeFromQueue(playback, cmd.queueIndex, listFor); return setPlayback({});
+    case 'queue-clear': playbackLib.clearQueue(playback, listFor); return setPlayback({});
+    case 'bible': return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, screen: null, playing: false });
     case 'next': return playNext();
+    // Fim do vídeo avisado pela projeção: só avança se for do item que
+    // está no ar (playSeq) e uma única vez — aviso repetido/atrasado
+    // era o que consumia a fila inteira em cascata.
+    case 'ended': playbackLib.ended(playback, cmd.playSeq, listFor); return setPlayback({});
     case 'prev': return projectIndex(playback.tabId, playback.groupId, Math.max(0, playback.index - 1));
     case 'play': return setPlayback({ playing: true });
     case 'pause': return setPlayback({ playing: false });
@@ -315,8 +359,9 @@ function handleCommand(cmd) {
     case 'seek': send('seek', cmd.seconds || 0); return playback;
     case 'volume': return setVolume(cmd.value);
     case 'mute': return toggleMute();
-    case 'black': return setPlayback({ mode: 'black', bible: null, playing: false });
-    case 'welcome': return setPlayback({ mode: 'welcome', bible: null, playing: false });
+    case 'black': return setPlayback({ mode: 'black', bible: null, screen: null, playing: false });
+    case 'welcome': return projectScreen(cmd.screenId);
+    case 'screen': return projectScreen(cmd.screenId);
     default: return playback;
   }
 }
@@ -390,18 +435,35 @@ function sanitizeConfig(data) {
         items,
       });
     }
-    tabs.push({ id: uid(), name: t.name.slice(0, 60) || 'Aba', items: cleanItems(t.items), groups });
+    const tab = { id: uid(), name: t.name.slice(0, 60) || 'Aba', items: cleanItems(t.items), groups };
+    if (t.kind === 'bible') tab.kind = 'bible';
+    tabs.push(tab);
   }
   if (!tabs.length) return null;
-  return {
+  // Telas de espera: título/texto vão no arquivo; imagem/vídeo de fundo
+  // são arquivos locais e não viajam na configuração exportada.
+  const screens = [];
+  for (const s of (Array.isArray(data.screens) ? data.screens : []).slice(0, 30)) {
+    if (!s || typeof s.name !== 'string') continue;
+    screens.push({
+      id: uid(), name: s.name.slice(0, 60) || 'Tela',
+      title: String(s.title || '').slice(0, 200),
+      text: String(s.text || '').slice(0, 1000),
+      media: null,
+    });
+  }
+  return ensureScreens(ensureBibleTab({
     theme: data.theme === 'light' ? 'light' : 'dark',
     settings: {
       adblock: !(data.settings && data.settings.adblock === false),
       volume: Math.min(100, Math.max(0, Number(data.settings && data.settings.volume) || 100)),
       muted: !!(data.settings && data.settings.muted),
+      sortMode: ['auto', 'numeric', 'alpha', 'playlist'].includes(data.settings && data.settings.sortMode)
+        ? data.settings.sortMode : 'auto',
     },
     tabs,
-  };
+    screens,
+  }));
 }
 
 app.whenReady().then(async () => {
@@ -416,14 +478,18 @@ app.whenReady().then(async () => {
 
   try {
     remoteInfo = await startRemoteServer({
+      mediaDir: screensDir(),
       getState: () => {
         const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, thumbnail: i.thumbnail || '' }));
         const tab = currentTab();
         return {
           playback,
+          sortMode: (library.settings && library.settings.sortMode) || 'auto',
+          screens: (library.screens || []).map((s) => ({ id: s.id, name: s.name })),
           // Compatível com controle antigo + navegação completa (abas/álbuns).
-          tab: tab ? { id: tab.id, name: tab.name, items: slim(tab.items) } : null,
-          tabs: library.tabs.map((t) => ({
+          // A aba Bíblia é do operador; no celular ficam as abas de música.
+          tab: tab && tab.kind !== 'bible' ? { id: tab.id, name: tab.name, items: slim(tab.items) } : null,
+          tabs: library.tabs.filter((t) => t.kind !== 'bible').map((t) => ({
             id: t.id, name: t.name, items: slim(t.items),
             groups: (t.groups || []).map((g) => ({
               id: g.id, name: g.name,
@@ -445,7 +511,7 @@ app.whenReady().then(async () => {
     // estado atual (operador/celular podem ter mudado depois).
     const volume = playback.volume;
     const muted = playback.muted;
-    library = next;
+    library = ensureScreens(ensureBibleTab(next));
     library.settings = { ...(library.settings || {}), volume, muted };
     saveLibrary(); send('library', library);
     if (adblockEnabled() && !adblocker) setupAdblock(); else applyAdblock();
@@ -505,10 +571,13 @@ app.whenReady().then(async () => {
     });
     if (canceled || !filePath) return null;
     const data = {
-      app: 'adorador', kind: 'config', version: 2,
+      app: 'adorador', kind: 'config', version: 3,
       exportedAt: new Date().toISOString(),
       theme: library.theme, settings: library.settings || {},
       tabs: library.tabs,
+      // Telas vão com título/texto; imagem/vídeo de fundo são arquivos
+      // deste PC e não viajam no arquivo de configuração.
+      screens: (library.screens || []).map((s) => ({ ...s, media: null })),
     };
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
     return filePath;
@@ -524,6 +593,25 @@ app.whenReady().then(async () => {
     const clean = sanitizeConfig(data);
     if (!clean) throw new Error('Este arquivo não é uma configuração válida do Adorador.');
     return clean; // quem confirma e aplica é a tela do operador
+  });
+  // Imagem/vídeo de fundo de uma tela de espera: o arquivo escolhido é
+  // COPIADO para a pasta do programa, para continuar valendo mesmo se o
+  // original sair do pen drive / for apagado.
+  ipcMain.handle('screen:pick-media', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(operatorWin, {
+      title: 'Escolher imagem ou vídeo de fundo da tela',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Imagem ou vídeo', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'mp4', 'webm', 'mov', 'm4v'] },
+      ],
+    });
+    if (canceled || !filePaths.length) return null;
+    const ext = path.extname(filePaths[0]).toLowerCase();
+    const kind = ['.mp4', '.webm', '.mov', '.m4v'].includes(ext) ? 'video' : 'image';
+    const file = uid() + ext;
+    fs.mkdirSync(screensDir(), { recursive: true });
+    fs.copyFileSync(filePaths[0], path.join(screensDir(), file));
+    return { kind, file };
   });
   ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
 

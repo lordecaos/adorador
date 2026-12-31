@@ -66,7 +66,18 @@ function render() {
   document.querySelector('#now').textContent =
     p.mode === 'item' && p.item ? '▶ ' + p.item.title :
     p.mode === 'bible' && p.bible ? '📖 ' + p.bible.reference :
-    p.mode === 'black' ? '⬛ Tela preta' : 'Tela de boas-vindas';
+    p.mode === 'black' ? '⬛ Tela preta' :
+    p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name : 'Tela de boas-vindas';
+  // Telas de espera para projetar pelo celular (boas-vindas e outras).
+  const screenChips = document.querySelector('#screenChips');
+  screenChips.innerHTML = '';
+  for (const screen of s.screens || []) {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = '🖼️ ' + screen.name;
+    b.onclick = () => send({ type: 'screen', screenId: screen.id });
+    screenChips.appendChild(b);
+  }
 
   const tabs = s.tabs && s.tabs.length ? s.tabs : (s.tab ? [{ ...s.tab, groups: [] }] : []);
   if (!tabs.find((t) => t.id === navTabId)) {
@@ -94,6 +105,8 @@ function render() {
 
   const box = document.querySelector('#content');
   box.innerHTML = '';
+  const sortedEntries = (entries) => (window.AdoradorSort
+    ? window.AdoradorSort.sortEntries(entries, s.sortMode || 'auto') : entries);
   const addItems = (entries, showOrigin) => {
     entries.slice(0, 200).forEach((e) => {
       const row = document.createElement('div');
@@ -125,16 +138,16 @@ function render() {
   };
 
   if (q) {
-    addItems(filterEntries(tabs.flatMap(tabEntries), q), true);
+    addItems(/^\d+$/.test(q) ? filterEntries(tabs.flatMap(tabEntries), q) : sortedEntries(filterEntries(tabs.flatMap(tabEntries), q)), true);
   } else if (group) {
     const back = document.createElement('button');
     back.className = 'item';
     back.textContent = '⬅ Voltar para ' + tab.name;
     back.onclick = () => { navGroupId = null; render(); };
     box.appendChild(back);
-    addItems(group.items.map((item, index) => ({
+    addItems(sortedEntries(group.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: group.id, origin: `${tab.name} › ${group.name}`,
-    })), false);
+    }))), false);
   } else if (tab) {
     if ((tab.groups || []).length) {
       const grid = document.createElement('div');
@@ -150,9 +163,9 @@ function render() {
       }
       box.appendChild(grid);
     }
-    addItems(tab.items.map((item, index) => ({
+    addItems(sortedEntries(tab.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: null, origin: tab.name,
-    })), false);
+    }))), false);
   }
 }
 

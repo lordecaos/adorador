@@ -22,6 +22,7 @@ let watchdog = null;
 let fallbackSentFor = null;
 let desiredVolume = 100;   // volume definido no operador/celular
 let desiredMuted = false;
+let endedSentForSeq = -1;  // já avisamos o fim deste item (uma vez só)
 
 const $ = (s) => document.querySelector(s);
 const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen'];
@@ -128,9 +129,38 @@ function showError(code, videoId) {
   if (code !== 100 && code !== 2) setTimeout(() => fallback(videoId), 1500);
 }
 
-// Mensagens do player do YouTube (enablejsapi=1).
+// Avisa UMA vez que o item atual terminou, com o número de sequência
+// dele. O processo principal ignora aviso repetido ou de item antigo —
+// era isso que consumia a fila inteira em cascata ao pular de música.
+function reportEnded() {
+  if (!current || current.mode !== 'item') return;
+  if (endedSentForSeq === current.playSeq) return;
+  endedSentForSeq = current.playSeq;
+  if (window.adorador) {
+    window.adorador.command({ type: 'ended', playSeq: current.playSeq }).catch(() => {});
+  }
+}
+
+function onPlayerState(state) {
+  playerState = state;
+  if (state === 1) { // tocando: some o overlay
+    applyVolume();
+    clearWatchdog();
+    if (current.mode === 'item') show(null);
+    report('▶ Vídeo tocando na projeção.');
+  } else if (state === 0) { // terminou: próximo da fila entra sozinho
+    reportEnded();
+  }
+}
+
+// Mensagens do player do YouTube (enablejsapi=1). O fim do vídeo é
+// escutado nos DOIS eventos: na v0.5.0 só o onStateChange era tratado
+// para "terminou", e quando ele não vinha a fila não avançava sozinha
+// (o infoDelivery, que chega sempre, era ignorado nesse ponto).
 window.addEventListener('message', (event) => {
-  if (!/youtube(-nocookie)?\.com$/.test(new URL(event.origin).hostname)) return;
+  let hostname = '';
+  try { hostname = new URL(event.origin).hostname; } catch { return; }
+  if (!/youtube(-nocookie)?\.com$/.test(hostname)) return;
   let data;
   try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
   if (!data || !frame || event.source !== frame.contentWindow) return;
@@ -138,22 +168,20 @@ window.addEventListener('message', (event) => {
     applyVolume();
     if (current.playing) postToPlayer('playVideo');
   } else if (data.event === 'onStateChange') {
-    playerState = data.info;
-    if (data.info === 1) { // tocando: some o overlay
-      applyVolume();
-      clearWatchdog();
-      if (current.mode === 'item') show(null);
-      report('▶ Vídeo tocando na projeção.');
-    } else if (data.info === 0) { // terminou: próximo da fila
-      if (window.adorador) window.adorador.command({ type: 'next' }).catch(() => {});
-    }
+    onPlayerState(data.info);
   } else if (data.event === 'onError') {
     showError(data.info, currentVideoId);
   } else if (data.event === 'infoDelivery' && data.info) {
     if (typeof data.info.currentTime === 'number') currentTime = data.info.currentTime;
     if (typeof data.info.playerState === 'number' && data.info.playerState !== playerState) {
-      playerState = data.info.playerState;
-      if (playerState === 1) { applyVolume(); clearWatchdog(); if (current.mode === 'item') show(null); }
+      onPlayerState(data.info.playerState);
+    }
+    // Rede de segurança: chegou no fim da duração tocando = terminou,
+    // mesmo se nenhum evento de estado vier.
+    const d = data.info.duration;
+    if (typeof d === 'number' && d > 0 && current.playing && playerState === 1
+      && currentTime >= d - 0.4) {
+      onPlayerState(0);
     }
   }
 });
@@ -184,8 +212,27 @@ function apply(p) {
     postToPlayer('pauseVideo');
     return;
   }
-  if (p.mode === 'welcome' || !p.item) {
-    clearWatchdog(); show('#welcome'); postToPlayer('pauseVideo'); return;
+  if (p.mode === 'screen' || p.mode === 'welcome' || !p.item) {
+    clearWatchdog();
+    // Tela de espera personalizável: imagem/vídeo de fundo + título/texto.
+    const s = p.screen || { title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null };
+    const img = $('#welcomeImg');
+    const video = $('#welcomeVideo');
+    const media = s.media && s.media.url ? s.media : null;
+    img.classList.toggle('hidden', !(media && media.kind === 'image'));
+    video.classList.toggle('hidden', !(media && media.kind === 'video'));
+    $('#welcomeShade').classList.toggle('hidden', !media);
+    $('#welcomeIcon').classList.toggle('hidden', !!media);
+    if (media && media.kind === 'image' && img.dataset.src !== media.url) {
+      img.dataset.src = media.url; img.src = media.url;
+    }
+    if (media && media.kind === 'video') {
+      if (video.dataset.src !== media.url) { video.dataset.src = media.url; video.src = media.url; }
+      video.play().catch(() => {});
+    } else if (!video.paused) video.pause();
+    $('#welcomeTitle').textContent = s.title || '';
+    $('#welcomeText').textContent = s.text || '';
+    show('#welcome'); postToPlayer('pauseVideo'); return;
   }
   if (p.item.type === 'text') {
     clearWatchdog();

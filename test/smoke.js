@@ -4,6 +4,8 @@ const yt = require('../src/lib/youtube');
 const { startRemoteServer, pickAddress } = require('../src/lib/remote-server');
 const groups = require('../src/lib/groups');
 const bible = require('../src/lib/bible');
+const playbackLib = require('../src/lib/playback');
+const sortLib = require('../src/lib/sort');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -41,6 +43,72 @@ assert.ok(bible.TRANSLATIONS.every((t) => /domínio público/i.test(t.license)),
 assert.strictEqual(bible.bookByCode('JHN').name, 'João');
 assert.strictEqual(bible.bookByCode('PSA').chapters, 150);
 
+
+// Fila (bugs da v0.5.0): Graça tocando + Maior que tudo na fila + álbum
+// enfileirado depois. Fim da Graça toca Maior que tudo, depois o álbum;
+// aviso de fim repetido/atrasado não consome a fila; pular consome um só.
+{
+  const lists = {
+    'sabado|': [{ title: 'Graça', videoId: 'g1' }, { title: 'Maior que tudo', videoId: 'm1' }],
+    'sabado|album': [{ title: 'Provai 1', videoId: 'p1' }, { title: 'Provai 2', videoId: 'p2' }],
+  };
+  const listFor = (tabId, groupId) => lists[tabId + '|' + (groupId || '')] || null;
+  const st = playbackLib.createState();
+  assert.ok(playbackLib.project(st, { tabId: 'sabado', groupId: null, index: 0 }, listFor));
+  assert.strictEqual(st.item.title, 'Graça');
+  playbackLib.enqueue(st, [{ tabId: 'sabado', groupId: null, index: 1 }], listFor);
+  // Enfileirar um segundo álbum SOMA à fila, não apaga nem dá erro.
+  playbackLib.enqueue(st, [
+    { tabId: 'sabado', groupId: 'album', index: 0 },
+    { tabId: 'sabado', groupId: 'album', index: 1 },
+  ], listFor);
+  assert.strictEqual(st.queue.length, 3, 'fila soma item + álbum inteiro');
+  const gracaSeq = st.playSeq;
+  assert.ok(playbackLib.ended(st, gracaSeq, listFor), 'fim da Graça avança');
+  assert.strictEqual(st.item.title, 'Maior que tudo', 'próximo da fila entra sozinho');
+  assert.strictEqual(st.queue.length, 2, 'álbum continua na fila');
+  // Aviso repetido do mesmo vídeo e aviso atrasado: ignorados.
+  assert.strictEqual(playbackLib.ended(st, gracaSeq, listFor), false, 'fim repetido ignorado');
+  assert.strictEqual(st.item.title, 'Maior que tudo');
+  assert.strictEqual(st.queue.length, 2, 'fila intacta após aviso repetido');
+  // Pular consome exatamente um item.
+  assert.ok(playbackLib.next(st, listFor));
+  assert.strictEqual(st.item.title, 'Provai 1');
+  assert.strictEqual(st.queue.length, 1, 'pular consumiu um só');
+  assert.ok(playbackLib.ended(st, st.playSeq, listFor));
+  assert.strictEqual(st.item.title, 'Provai 2');
+  assert.strictEqual(st.queue.length, 0);
+  assert.ok(playbackLib.ended(st, st.playSeq, listFor));
+  assert.strictEqual(st.playing, false, 'acabou tudo: para no fim');
+}
+// Organização da lista: numérica, alfabética, playlist e automático.
+{
+  const entries = [
+    { item: { title: 'Novo Hinário Adventista - Hino 297' } },
+    { item: { title: 'Novo Hinário Adventista - Hino 001' } },
+    { item: { title: 'Novo Hinário Adventista - Hino 287' } },
+  ];
+  const titles = (list) => list.map((e) => e.item.title);
+  assert.deepStrictEqual(titles(sortLib.sortEntries(entries, 'numeric')).map((t) => t.slice(-3)),
+    ['001', '287', '297'], 'ordem numérica pelo número do hino');
+  assert.deepStrictEqual(titles(sortLib.sortEntries(entries, 'auto')).map((t) => t.slice(-3)),
+    ['001', '287', '297'], 'automático: maioria com número = numérica');
+  assert.strictEqual(sortLib.sortEntries(entries, 'playlist')[0].item.title, entries[0].item.title,
+    'ordem da playlist mantém como veio');
+  const alpha = sortLib.sortEntries(
+    [{ item: { title: 'Zaqueu' } }, { item: { title: 'Águas' } }], 'alpha');
+  assert.strictEqual(alpha[0].item.title, 'Águas', 'alfabética');
+  assert.strictEqual(sortLib.effectiveMode([{ item: { title: 'Graça' } }], 'auto'), 'playlist',
+    'automático sem números = ordem da playlist');
+}
+// Nome da playlist sugerido ao importar como álbum.
+assert.strictEqual(
+  yt.extractPlaylistTitle({ a: { playlistHeaderRenderer: { title: { simpleText: 'Adoradores 1' } } } }, ''),
+  'Adoradores 1');
+assert.strictEqual(
+  yt.extractPlaylistTitle(null, '<meta property="og:title" content="Provai e Vede 2027 - YouTube">'),
+  'Provai e Vede 2027');
+
 assert.strictEqual(yt.playlistIdFromUrl('https://www.youtube.com/playlist?list=PLabc123456789'), 'PLabc123456789');
 assert.strictEqual(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 assert.strictEqual(yt.videoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx'), 'dQw4w9WgXcQ');
@@ -51,8 +119,14 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
 
 (async () => {
   let lastCommand = null;
+  const fs0 = require('fs');
+  const os0 = require('os');
+  const path0 = require('path');
+  const mediaDir = fs0.mkdtempSync(path0.join(os0.tmpdir(), 'adorador-telas-'));
+  fs0.writeFileSync(path0.join(mediaDir, 'fundo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   const { server, url } = await startRemoteServer({
-    getState: () => ({ playback: { mode: 'welcome' }, tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
+    mediaDir,
+    getState: () => ({ playback: { mode: 'welcome' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
     onCommand: (cmd) => { lastCommand = cmd; },
   }, 0);
   // Porta 0 = porta livre escolhida pelo sistema; monta a URL local de teste.
@@ -71,6 +145,15 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   const state = await (await fetch(base + '/api/state')).json();
   assert.strictEqual(state.tab.name, 'Sábado');
   assert.strictEqual(state.tabs[0].groups[0].name, 'Adoradores 1', 'estado do celular traz álbuns');
+  assert.strictEqual(state.sortMode, 'numeric', 'estado do celular traz a organização');
+  assert.strictEqual(state.screens[0].name, 'Boas-vindas', 'estado do celular traz as telas');
+  const media = await fetch(base + '/media/fundo.png');
+  assert.ok(media.ok && (media.headers.get('content-type') || '').includes('image/png'),
+    'mídia da tela de espera servida');
+  const traversal = await fetch(base + '/media/..%2Fmain.js');
+  assert.strictEqual(traversal.status, 404, 'mídia não sai da pasta das telas');
+  const sortJs = await (await fetch(base + '/lib/sort.js')).text();
+  assert.ok(sortJs.includes('sortEntries'), 'ordenação servida para o celular');
   const opHtml = await (await fetch(base + '/projection')).text(); // só para garantir servidor de pé
   assert.ok(opHtml.length > 0);
   const fs = require('fs');
@@ -107,6 +190,23 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   });
   assert.ok(r.ok);
   assert.deepStrictEqual(lastCommand, { type: 'next' });
+  assert.ok(mainJs.includes('ensureBibleTab'), 'Bíblia vira a primeira aba');
+  assert.ok(mainJs.includes("tab('Hinário'), tab('Sábado'), tab('Domingo'), tab('Quarta'), tab('Louvor Jovem')"),
+    'abas padrão na ordem pedida');
+  assert.ok(mainJs.includes("case 'ended'"), 'fim do vídeo com sequência no processo principal');
+  assert.ok(mainJs.includes('screen:pick-media'), 'escolher imagem/vídeo de fundo da tela');
+  assert.ok(projJs.includes('reportEnded') && projJs.includes('infoDelivery'),
+    'projeção detecta o fim nos dois eventos do YouTube');
+  assert.ok(projJs.includes('welcomeImg') && projJs.includes('welcomeVideo'),
+    'projeção desenha fundo da tela de espera');
+  assert.ok(operatorHtml.includes('sortMode'), 'seletor de organização perto da busca');
+  assert.ok(operatorHtml.includes('biblePanel') && operatorHtml.includes('screensPanel'),
+    'Bíblia em aba e painel de telas no operador');
+  assert.ok(operatorJs.includes('renderScreens') && operatorJs.includes('pickScreenMedia'),
+    'gerência de telas no operador');
+  assert.ok(operatorJs.includes('title ||'), 'nome da playlist sugerido ao importar álbum');
+  assert.ok(remote.includes('screenChips') || remoteHtml.includes('screenChips'),
+    'telas de espera no celular');
   server.close();
   console.log('smoke ok — url LAN seria', url);
 })().catch((e) => { console.error(e); process.exit(1); });

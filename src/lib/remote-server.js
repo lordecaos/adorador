@@ -38,10 +38,19 @@ function lanAddress() {
   return pickAddress(found);
 }
 
+const MEDIA_TYPES = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.m4v': 'video/x-m4v',
+};
+
 /**
  * @param {object} hooks
  * @param {() => object} hooks.getState  estado atual (aba, itens, tocando)
  * @param {(cmd: object) => void} hooks.onCommand  comando vindo do celular
+ * @param {string} [hooks.mediaDir]  pasta das mídias das telas de espera
+ *   (imagem/vídeo escolhidos pelo usuário), servida em /media/<arquivo>
  */
 function startRemoteServer(hooks, port = 4780) {
   const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
@@ -54,9 +63,22 @@ function startRemoteServer(hooks, port = 4780) {
       '/': ['remote.html', 'text/html; charset=utf-8'],
       '/index.html': ['remote.html', 'text/html; charset=utf-8'],
       '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
+      '/lib/sort.js': ['lib/sort.js', 'text/javascript; charset=utf-8'],
       '/projection': ['projection.html', 'text/html; charset=utf-8'],
       '/projection.js': ['projection.js', 'text/javascript; charset=utf-8'],
     };
+    // Mídia das telas de espera (imagem/vídeo de fundo), copiada para a
+    // pasta do programa. Só nome de arquivo simples, sem sair da pasta.
+    if (url.pathname.startsWith('/media/') && hooks.mediaDir) {
+      const name = decodeURIComponent(url.pathname.slice('/media/'.length));
+      const type = MEDIA_TYPES[path.extname(name).toLowerCase()];
+      if (!type || name !== path.basename(name)) return send(404, 'text/plain', 'não encontrado');
+      try {
+        const body = fs.readFileSync(path.join(hooks.mediaDir, name));
+        res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+        return res.end(body);
+      } catch { return send(404, 'text/plain', 'não encontrado'); }
+    }
     if (files[url.pathname]) {
       try { return send(200, files[url.pathname][1], read(files[url.pathname][0])); }
       catch (e) { return send(500, 'text/plain; charset=utf-8', 'erro ao ler arquivo: ' + e.message); }

@@ -84,8 +84,14 @@
       <button id="backBtn">⬅ Voltar</button>
       <h3 id="crumbTitle"></h3>
     </div>
-    <div class="row">
+    <div class="row" id="searchRow">
       <input id="search" placeholder="Buscar aqui por nome ou número do hino…">
+      <select id="sortMode" title="Como organizar a lista">
+        <option value="auto">Organizar: automático</option>
+        <option value="numeric">Organizar: por número</option>
+        <option value="alpha">Organizar: alfabética</option>
+        <option value="playlist">Organizar: ordem da playlist</option>
+      </select>
     </div>
     <div id="editTools" class="hidden">
       <div class="row">
@@ -108,7 +114,7 @@
     </div>
     <p id="status"></p>
     <div id="content"></div>
-    <hr>
+    <div id="biblePanel" class="hidden">
     <h3>📖 Bíblia no telão</h3>
     <div class="row">
       <select id="bibleTranslation" title="Tradução (só traduções livres de direitos)"></select>
@@ -125,6 +131,7 @@
     <div id="biblePreview" class="muted">Escolha o livro e o capítulo. Na primeira vez o texto do livro baixa da internet e fica guardado neste PC para usar sem internet depois.</div>
     <p class="muted">Só traduções de domínio público, para qualquer igreja usar tranquilo:
       Bíblia Livre e Almeida 1911 (fonte: repositório público Projeto-Euaggelion/biblia.data).</p>
+    </div>
   </section>
   <aside class="panel">
     <h3 style="margin-top:0">No ar</h3>
@@ -150,6 +157,12 @@
         <button id="queueSkip" class="primary">Pular para o próximo ⏭</button>
         <button id="queueClear">Limpar fila</button>
       </div>
+    </div>
+    <div id="screensPanel">
+      <h3>🖼️ Telas de espera</h3>
+      <div id="screenList"></div>
+      <p class="muted">Tela de boas-vindas e outras telas para projetar entre os momentos
+        do culto. Em ⚙ Configurações dá para criar telas e colocar imagem ou vídeo de fundo.</p>
     </div>
     <div id="settingsPanel" class="hidden">
       <hr>
@@ -207,6 +220,7 @@
   </div>
 </div>
 <script src="lib/groups.js"></script>
+<script src="lib/sort.js"></script>
 <script src="lib/bible.js"></script>
 <script src="operator.js"></script>
 </body>

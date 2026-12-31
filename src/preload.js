@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('adorador', {
   youtubeLogout: () => ipcRenderer.invoke('youtube:logout'),
   onYoutubeStatus: (fn) => ipcRenderer.on('youtube-status', (_e, s) => fn(s)),
   bibleBook: (translation, code) => ipcRenderer.invoke('bible:book', translation, code),
+  pickScreenMedia: () => ipcRenderer.invoke('screen:pick-media'),
   importPlaylist: (url) => ipcRenderer.invoke('youtube:playlist', url),
   importVideo: (url) => ipcRenderer.invoke('youtube:video', url),
   onPlayback: (fn) => ipcRenderer.on('playback', (_e, p) => fn(p)),
