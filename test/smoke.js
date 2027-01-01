@@ -7,6 +7,10 @@ const bible = require('../src/lib/bible');
 const playbackLib = require('../src/lib/playback');
 const sortLib = require('../src/lib/sort');
 const folderLib = require('../src/lib/folder');
+const themesLib = require('../src/lib/themes');
+const browserLib = require('../src/lib/browser');
+const backupLib = require('../src/lib/backup');
+const shortcutsLib = require('../src/lib/shortcuts');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -192,6 +196,105 @@ assert.strictEqual(pickAddress(['100.74.88.75', '192.168.0.62']), '192.168.0.62'
 assert.strictEqual(pickAddress(['100.74.88.75', '10.0.0.5']), '10.0.0.5');
 assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
 
+// REGRESSÃO v0.8.0: filme A tocando, troca para a música B ("tocar
+// agora"), B termina com a fila vazia -> para nas boas-vindas e o
+// filme A NÃO volta. E com próximo na fila, avança normalmente.
+{
+  const lists = {
+    'filmes|album': [{ title: 'Filme A' }, { title: 'Filme A2' }],
+    'sabado|': [{ title: 'Música B' }, { title: 'Música C' }],
+  };
+  const listFor = (tabId, groupId) => lists[tabId + '|' + (groupId || '')] || null;
+  const st = playbackLib.createState();
+  // Filme tocando com o resto do álbum na fila (como "tocar álbum inteiro").
+  assert.ok(playbackLib.project(st, { tabId: 'filmes', groupId: 'album', index: 0 }, listFor, { replace: true }));
+  playbackLib.enqueue(st, [{ tabId: 'filmes', groupId: 'album', index: 1 }], listFor);
+  assert.strictEqual(st.queue.length, 1);
+  // Troca para a música B tocando agora: encerra o filme e a fila dele.
+  assert.ok(playbackLib.project(st, { tabId: 'sabado', groupId: null, index: 0 }, listFor, { replace: true }));
+  assert.strictEqual(st.item.title, 'Música B');
+  assert.strictEqual(st.queue.length, 0, 'tocar agora limpa a fila do item anterior');
+  assert.strictEqual(st.next, null, 'sem fila, não promete próximo da lista');
+  // B termina, fila vazia: boas-vindas, parado, A não retoma e nem a
+  // próxima da lista (Música C) entra sozinha.
+  assert.ok(playbackLib.ended(st, st.playSeq, listFor));
+  assert.strictEqual(st.mode, 'welcome', 'fim da fila vai para as boas-vindas');
+  assert.strictEqual(st.playing, false);
+  assert.strictEqual(st.item, null, 'filme anterior não ressuscita');
+  // Com próximo na fila, o fim avança normalmente.
+  const st2 = playbackLib.createState();
+  playbackLib.project(st2, { tabId: 'sabado', groupId: null, index: 0 }, listFor, { replace: true });
+  playbackLib.enqueue(st2, [{ tabId: 'sabado', groupId: null, index: 1 }], listFor);
+  assert.strictEqual(st2.next.title, 'Música C');
+  assert.ok(playbackLib.ended(st2, st2.playSeq, listFor));
+  assert.strictEqual(st2.item.title, 'Música C', 'fila com próximo avança');
+  assert.strictEqual(st2.playing, true);
+  assert.ok(playbackLib.ended(st2, st2.playSeq, listFor));
+  assert.strictEqual(st2.mode, 'welcome', 'depois do último da fila, boas-vindas');
+}
+// Temas: três opções, migração do claro/escuro antigo.
+assert.deepStrictEqual(themesLib.THEMES.map((t) => t.id),
+  ['moderna-escura', 'moderna-clara', 'minimalista']);
+assert.strictEqual(themesLib.normalizeTheme('dark'), 'moderna-escura');
+assert.strictEqual(themesLib.normalizeTheme('light'), 'moderna-clara');
+assert.strictEqual(themesLib.normalizeTheme('minimalista'), 'minimalista');
+assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
+// Navegador do streaming: detecção pelos caminhos padrão, escolha e
+// argumentos de tela cheia no monitor da projeção.
+{
+  const env = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' };
+  const installed = new Set([
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Users\\x\\AppData\\Local\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+  ]);
+  const found = browserLib.detectBrowsers(env, (exe) => installed.has(exe));
+  assert.deepStrictEqual(found.map((b) => b.id), ['edge', 'brave'], 'detecta Edge e Brave, sem Chrome');
+  assert.strictEqual(browserLib.chooseBrowser('auto', found).id, 'edge', 'automático = primeiro detectado');
+  assert.strictEqual(browserLib.chooseBrowser('brave', found).id, 'brave');
+  assert.strictEqual(browserLib.chooseBrowser('chrome', found).id, 'edge', 'escolhido ausente cai para o detectado');
+  assert.strictEqual(browserLib.chooseBrowser('system', found), null, 'padrão do sistema = shell.openExternal');
+  const args = browserLib.browserArgs('https://www.primevideo.com/', { x: 1920, y: 0, width: 1920, height: 1080 });
+  assert.ok(args.includes('--kiosk'), 'tela cheia kiosk');
+  assert.ok(args.includes('--window-position=1920,0'), 'posiciona no monitor da projeção');
+  assert.strictEqual(args[args.length - 1], 'https://www.primevideo.com/');
+  assert.ok(browserLib.browserArgs('https://play.max.com/', null).includes('--start-fullscreen'));
+}
+// Backup automático: cópia datada, mantém as últimas N, não apaga o resto.
+{
+  const fsx = require('fs');
+  const osx = require('os');
+  const pathx = require('path');
+  const dir = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'adorador-backup-'));
+  const data = pathx.join(dir, 'adorador.json');
+  const backups = pathx.join(dir, 'backups');
+  assert.strictEqual(backupLib.backupLibrary(data, backups), null, 'sem biblioteca ainda, sem backup');
+  fsx.writeFileSync(data, '{"tabs":[]}');
+  fsx.mkdirSync(backups);
+  fsx.writeFileSync(pathx.join(backups, 'leiame-do-usuario.txt'), 'não apagar');
+  for (let day = 1; day <= 12; day++) {
+    backupLib.backupLibrary(data, backups, { keep: 10, now: new Date(2027, 0, day, 10, 0, 0) });
+  }
+  const names = fsx.readdirSync(backups).sort();
+  assert.strictEqual(names.filter((n) => backupLib.BACKUP_PATTERN.test(n)).length, 10,
+    'mantém as 10 cópias mais recentes');
+  assert.ok(names.includes('leiame-do-usuario.txt'), 'arquivo do usuário não é apagado');
+  assert.ok(names.includes('adorador-20270112-100000.json'), 'cópia mais nova fica');
+  assert.strictEqual(fsx.readFileSync(data, 'utf8'), '{"tabs":[]}', 'original intacto');
+}
+// Atalhos do operador: espaço/setas/boas-vindas/preta, sem atrapalhar digitação.
+{
+  const body = { tagName: 'BODY' };
+  assert.deepStrictEqual(shortcutsLib.shortcutForEvent({ key: ' ', target: body }), { type: 'toggle' });
+  assert.deepStrictEqual(shortcutsLib.shortcutForEvent({ key: 'ArrowRight', target: body }), { type: 'seek', seconds: 10 });
+  assert.deepStrictEqual(shortcutsLib.shortcutForEvent({ key: 'ArrowLeft', shiftKey: true, target: body }), { type: 'prev' });
+  assert.deepStrictEqual(shortcutsLib.shortcutForEvent({ key: 'b', target: body }), { type: 'welcome' });
+  assert.deepStrictEqual(shortcutsLib.shortcutForEvent({ key: 'p', target: body }), { type: 'black' });
+  assert.strictEqual(shortcutsLib.shortcutForEvent({ key: ' ', target: { tagName: 'INPUT' } }), null,
+    'digitando na busca, espaço não pausa');
+  assert.strictEqual(shortcutsLib.shortcutForEvent({ key: 'b', ctrlKey: true, target: body }), null);
+  assert.ok(shortcutsLib.HELP.includes('Espaço'), 'ajuda dos atalhos documentada');
+}
+
 (async () => {
   let lastCommand = null;
   const fs0 = require('fs');
@@ -206,7 +309,7 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
     filesDir: path0.join(mediaDir, 'arquivos'),
     folderRoots: () => [path0.join(mediaDir, 'pasta-filmes')],
     serviceScreen: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
-    getState: () => ({ playback: { mode: 'welcome' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
+    getState: () => ({ playback: { mode: 'welcome', projectionOpen: true }, theme: 'minimalista', projectionOpen: true, browsers: [{ id: 'edge', name: 'Microsoft Edge' }], streamingBrowser: 'auto', serviceOpenMode: 'browser', update: { state: 'none', current: '0.9.0', message: 'Você já está na versão mais nova (v0.9.0).' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
     onCommand: (cmd) => { lastCommand = cmd; },
   }, 0);
   // Porta 0 = porta livre escolhida pelo sistema; monta a URL local de teste.
@@ -226,6 +329,9 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.strictEqual(state.tab.name, 'Sábado');
   assert.strictEqual(state.tabs[0].groups[0].name, 'Adoradores 1', 'estado do celular traz álbuns');
   assert.strictEqual(state.sortMode, 'numeric', 'estado do celular traz a organização');
+  assert.strictEqual(state.theme, 'minimalista', 'estado do celular traz o tema');
+  assert.strictEqual(state.projectionOpen, true, 'estado do celular traz a projeção aberta');
+  assert.strictEqual(state.browsers[0].id, 'edge', 'estado do celular traz navegadores detectados');
   assert.strictEqual(state.screens[0].name, 'Boas-vindas', 'estado do celular traz as telas');
   fs0.mkdirSync(path0.join(mediaDir, 'arquivos'), { recursive: true });
   fs0.writeFileSync(path0.join(mediaDir, 'arquivos', 'filme.mp4'), Buffer.alloc(1000, 7));
@@ -384,6 +490,54 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
     'painel de atualizações com aviso honesto do Windows');
   assert.ok(operatorJs.includes('renderUpdateStatus') && operatorJs.includes('checkUpdates'),
     'operador mostra/baixa/instala atualização');
+  // v0.9.0: temas, fechar projeção, boas-vindas no fim, navegador do
+  // streaming, resume visível, backup e atalhos — sem perder recursos.
+  const themesCss = readSrc('src/themes.css');
+  for (const id of ['moderna-escura', 'moderna-clara', 'minimalista']) {
+    assert.ok(themesCss.includes(`body[data-theme="${id}"]`), 'tema no CSS compartilhado: ' + id);
+    assert.ok(operatorHtml.includes(`data-theme-choice="${id}"`), 'tema no PC: ' + id);
+    assert.ok(remoteHtml.includes(`data-theme-choice="${id}"`), 'tema no celular: ' + id);
+  }
+  assert.ok(operatorHtml.includes('themes.css') && remoteHtml.includes('/themes.css'),
+    'operador e celular compartilham as variáveis dos temas');
+  assert.ok(operatorHtml.includes('id="sidebar"') && operatorHtml.includes('id="playerBar"'),
+    'PC com menu lateral de abas e barra de reprodução inferior');
+  assert.ok(remoteHtml.includes('id="bottomNav"') && remoteHtml.includes('Início')
+    && remoteHtml.includes('Buscar') && remoteHtml.includes('Fila') && remoteHtml.includes('Controle'),
+    'celular com navegação inferior Início/Buscar/Fila/Controle');
+  assert.ok(remoteHtml.indexOf('id="search"') < remoteHtml.indexOf('id="content"'),
+    'busca completa/global no topo do celular');
+  assert.ok(remoteHtml.includes('id="projectionCloseBtn"') && remote.includes('projection-toggle'),
+    'botão no celular para fechar/abrir a projeção');
+  assert.ok(operatorHtml.includes('id="projectionCloseBtn"'), 'fechar projeção também no PC');
+  for (const label of ['Fechar projeção', 'Tela de boas-vindas', 'Tela preta', 'Serviços de streaming', 'Temas', 'Configurações', 'Atualizações']) {
+    assert.ok(remoteHtml.includes(label), 'menu Controle do celular: ' + label);
+  }
+  assert.ok(operatorHtml.includes('id="resumeToggle"') && operatorJs.includes("$('#resumeToggle').onchange"),
+    'interruptor Continuar de onde parei dentro do álbum aberto (PC)');
+  assert.ok(remote.includes('album-resume') && remote.includes('resumeToggle'),
+    'interruptor Continuar de onde parei dentro do álbum aberto (celular)');
+  assert.ok(mainJs.includes("type === 'album-resume'"), 'resume pelo celular no processo principal');
+  assert.ok(operatorJs.includes('askServiceChoice') && operatorJs.includes('Abrir no navegador (recomendado p/ Prime/HBO)')
+    && operatorJs.includes('Abrir dentro do programa'), 'escolha navegador/embutido no PC');
+  assert.ok(remote.includes('askServiceChoice') && remote.includes("mode: choice === 'now' ? 'browser' : 'embedded'"),
+    'escolha navegador/embutido no celular');
+  assert.ok(mainJs.includes('openServiceInBrowser') && mainJs.includes('detectedBrowsers')
+    && mainJs.includes('shell.openExternal(service.url)'), 'streaming no navegador detectado ou padrão do sistema');
+  assert.ok(operatorHtml.includes('id="streamingBrowser"') && remoteHtml.includes('id="streamingBrowser"'),
+    'escolha do navegador em Configurações (PC e celular)');
+  assert.ok(mainJs.includes("type === 'projection-close'") && mainJs.includes('closeProjection'),
+    'fechar projeção no processo principal');
+  assert.ok(mainJs.includes("if (playback.mode === 'welcome') return projectScreen();"),
+    'fim da fila vai para as boas-vindas com a imagem escolhida');
+  assert.ok(projJs.includes('stopPrevious'), 'projeção encerra o item anterior de vez');
+  assert.ok(mainJs.includes('backupLibrary') && mainJs.includes("'backups'"),
+    'backup automático da biblioteca ao abrir');
+  assert.ok(operatorJs.includes('AdoradorShortcuts.shortcutForEvent')
+    && operatorHtml.includes('shortcutHelp'), 'atalhos de teclado documentados no operador');
+  assert.ok(mainJs.includes("type === 'theme'"), 'tema salvo e refletido PC/celular');
+  const themesServed = await (await fetch(base + '/themes.css')).text();
+  assert.ok(themesServed.includes('minimalista'), 'temas servidos para o celular');
   server.close();
   console.log('smoke ok — url LAN seria', url);
 })().catch((e) => { console.error(e); process.exit(1); });

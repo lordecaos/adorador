@@ -74,6 +74,8 @@ function startRemoteServer(hooks, port = 4780) {
       '/index.html': ['remote.html', 'text/html; charset=utf-8'],
       '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
       '/lib/sort.js': ['lib/sort.js', 'text/javascript; charset=utf-8'],
+      '/lib/themes.js': ['lib/themes.js', 'text/javascript; charset=utf-8'],
+      '/themes.css': ['themes.css', 'text/css; charset=utf-8'],
       '/projection': ['projection.html', 'text/html; charset=utf-8'],
       '/projection.js': ['projection.js', 'text/javascript; charset=utf-8'],
     };

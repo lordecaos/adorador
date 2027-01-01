@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('adorador', {
   getPlayback: () => ipcRenderer.invoke('playback:get'),
   command: (cmd) => ipcRenderer.invoke('command', cmd),
   openProjection: () => ipcRenderer.invoke('projection:open'),
+  listBrowsers: () => ipcRenderer.invoke('browsers:list'),
   fallbackWatch: (videoId) => ipcRenderer.invoke('projection:fallback', videoId),
   exportConfig: () => ipcRenderer.invoke('config:export'),
   importConfig: () => ipcRenderer.invoke('config:import'),

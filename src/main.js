@@ -13,6 +13,9 @@ const bible = require('./lib/bible');
 const playbackLib = require('./lib/playback');
 const folderLib = require('./lib/folder');
 const updaterLib = require('./lib/updater');
+const themesLib = require('./lib/themes');
+const browserLib = require('./lib/browser');
+const backupLib = require('./lib/backup');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -26,6 +29,7 @@ let serviceWin = null; // serviço de streaming aberto na TV/projeção
 let browseWin = null; // YouTube aberto dentro do programa para navegar
 let browseState = null; // { url, title, videoId, playlistId } da página atual
 let projectionFallback = false; // projeção mostrando a página do vídeo (plano B)
+let externalBrowser = null; // { proc, name, controllable } serviço no navegador do PC
 let remoteInfo = null;
 
 // Sessão persistente própria do YouTube: a janela de projeção e a janela de
@@ -115,7 +119,7 @@ function openYoutubeLogin() {
 let playback = playbackLib.createState();
 let volumeBeforeMute = 100; // para o botão de mudo restaurar o volume anterior
 let volumeSaveTimer = null;
-let library = null; // { tabs: [...], theme: 'dark'|'light' }
+let library = null; // { tabs: [...], theme: 'moderna-escura'|'moderna-clara'|'minimalista' }
 
 const dataFile = () => path.join(app.getPath('userData'), 'adorador.json');
 // Imagens/vídeos das telas de espera, copiados para a pasta do programa.
@@ -135,8 +139,12 @@ function defaultScreen() {
 function defaultLibrary() {
   const tab = (name) => ({ id: uid(), name, items: [], groups: [] });
   return {
-    theme: 'dark',
-    settings: { adblock: true, volume: 100, muted: false, sortMode: 'auto' },
+    theme: 'moderna-escura',
+    settings: {
+      adblock: true, volume: 100, muted: false, sortMode: 'auto',
+      streamingBrowser: 'auto', // auto|chrome|edge|brave|system
+      serviceOpenMode: 'browser', // browser (recomendado) | embedded
+    },
     // Abas padrão (pedido do Lucas): Bíblia primeiro, depois os cultos.
     tabs: [
       { id: uid(), name: 'Bíblia', kind: 'bible', items: [], groups: [] },
@@ -202,6 +210,12 @@ function loadLibrary() {
         if (!Array.isArray(t.groups)) t.groups = []; // biblioteca antiga, sem álbuns
         normGroups(t.groups);
       }
+      raw.theme = themesLib.normalizeTheme(raw.theme);
+      raw.settings = {
+        adblock: true, volume: 100, muted: false, sortMode: 'auto',
+        streamingBrowser: 'auto', serviceOpenMode: 'browser',
+        ...(raw.settings || {}),
+      };
       return ensureServices(ensureScreens(ensureBibleTab(raw)));
     }
   } catch { /* primeira vez */ }
@@ -363,7 +377,10 @@ function applyStartAt() {
 
 function projectIndex(tabId, groupId, index, itemSnapshot) {
   saveCurrentPosition();
-  playbackLib.project(playback, { tabId, groupId: groupId || null, index, item: itemSnapshot }, listFor);
+  // "Tocar agora" encerra o item anterior de vez, fila dele incluída:
+  // era a fila/contexto antigo que fazia o filme voltar sozinho quando
+  // a música nova terminava (bug da v0.8.0).
+  playbackLib.project(playback, { tabId, groupId: groupId || null, index, item: itemSnapshot }, listFor, { replace: true });
   applyStartAt();
   return setPlayback({});
 }
@@ -390,7 +407,8 @@ function enqueue(refs) {
 
 function playNext() {
   saveCurrentPosition();
-  playbackLib.next(playback, listFor);
+  const advanced = playbackLib.next(playback, listFor);
+  if (!advanced) return projectScreen(); // sem próximo: boas-vindas, não tela preta
   applyStartAt();
   return setPlayback({});
 }
@@ -458,19 +476,124 @@ function serviceVideoJs(code) {
   ).catch(() => {});
 }
 
+// Navegadores instalados neste PC (Chrome/Edge/Brave pelos caminhos
+// padrão do Windows). Fora do Windows devolve vazio e o plano B cai
+// para o navegador padrão do sistema.
+function detectedBrowsers() {
+  if (process.platform !== 'win32') return [];
+  return browserLib.detectBrowsers(process.env, (exe) => fs.existsSync(exe));
+}
+
+function projectionDisplayBounds() {
+  const displays = screen.getAllDisplays();
+  const target = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) || displays[0];
+  return target ? target.bounds : null;
+}
+
+// Fecha o navegador externo que NÓS abrimos. Se ele já estava aberto
+// antes (o processo novo só entregou a aba e saiu), não há o que
+// fechar daqui — a UI avisa isso em vez de fingir controle.
+function closeExternalBrowser() {
+  if (externalBrowser && externalBrowser.proc && externalBrowser.controllable) {
+    try { externalBrowser.proc.kill(); } catch { /* já fechou */ }
+  }
+  externalBrowser = null;
+}
+
+// Plano B recomendado (Prime Video/HBO Max): o serviço abre no
+// navegador de verdade do PC, em tela cheia (kiosk) no monitor da
+// projeção. O navegador tem o Widevine licenciado, então o vídeo toca;
+// nenhum DRM é contornado aqui. O celular continua mandando no que dá:
+// fechar o serviço e voltar para as boas-vindas. Pause/volume dentro
+// do navegador NÃO dá para controlar daqui sem gambiarra de tecla de
+// mídia (que mexeria em qualquer programa tocando) — a UI diz isso.
+function openServiceInBrowser(service) {
+  saveCurrentPosition();
+  if (projectionFallback) fallbackVideoJs('v.pause();');
+  playback.playing = false;
+  playback.queue = []; // serviço toma a tela: o anterior encerra de vez
+  closeService();
+  // A projeção fica atrás com as boas-vindas: ao fechar o navegador,
+  // é ela que aparece, não uma tela preta.
+  if (!projectionWin || projectionWin.isDestroyed()) createProjection();
+  else if (projectionFallback) loadProjectionPage();
+  const choice = (library.settings && library.settings.streamingBrowser) || 'auto';
+  const browser = browserLib.chooseBrowser(choice, detectedBrowsers());
+  if (!browser) {
+    // Sem Chrome/Edge/Brave detectado (ou escolha = padrão do sistema):
+    // abre no navegador padrão; fechar pelo celular não é possível.
+    shell.openExternal(service.url);
+    externalBrowser = { proc: null, name: 'navegador padrão do sistema', controllable: false };
+    return setPlayback({
+      mode: 'service', item: null, bible: null, screen: null, playing: true, position: 0, duration: 0,
+      service: {
+        id: service.id || null, name: service.name, url: service.url,
+        mode: 'browser', browser: externalBrowser.name, controllable: false,
+        note: 'Aberto no navegador padrão do sistema. Para fechar, use a janela do navegador no PC (deste programa não dá). Pause e volume são no próprio navegador.',
+      },
+    });
+  }
+  const { spawn } = require('child_process');
+  const args = browserLib.browserArgs(service.url, projectionDisplayBounds());
+  const proc = spawn(browser.exe, args, { detached: false, stdio: 'ignore' });
+  const openedAt = Date.now();
+  externalBrowser = { proc, name: browser.name, controllable: true };
+  proc.on('error', () => {
+    if (externalBrowser && externalBrowser.proc === proc) externalBrowser = null;
+    if (operatorWin && !operatorWin.isDestroyed()) {
+      operatorWin.webContents.send('projection-status',
+        `⚠️ Não consegui abrir o ${browser.name}. Confira em Configurações qual navegador usar.`);
+    }
+  });
+  proc.on('exit', () => {
+    const handedOff = Date.now() - openedAt < 3000;
+    if (externalBrowser && externalBrowser.proc === proc) {
+      if (handedOff) {
+        // O navegador já estava aberto: ele só abriu uma aba na janela
+        // existente (kiosk pode não ter valido) e não é nosso para fechar.
+        externalBrowser = { proc: null, name: browser.name, controllable: false };
+        if (playback.mode === 'service' && playback.service) {
+          setPlayback({
+            service: {
+              ...playback.service, controllable: false,
+              note: `O ${browser.name} já estava aberto, então o serviço abriu nele sem tela cheia garantida (aperte F11 no PC se precisar). Para fechar, use a janela do navegador. Pause e volume são no próprio navegador.`,
+            },
+          });
+        }
+        return;
+      }
+      externalBrowser = null;
+      if (playback.mode === 'service') projectScreen(); // fechou o navegador: boas-vindas
+    }
+  });
+  return setPlayback({
+    mode: 'service', item: null, bible: null, screen: null, playing: true, position: 0, duration: 0,
+    service: {
+      id: service.id || null, name: service.name, url: service.url,
+      mode: 'browser', browser: browser.name, controllable: true,
+      note: `Aberto no ${browser.name} em tela cheia. Pelo celular dá para fechar o serviço; pause e volume são no próprio navegador (teclado/mouse do PC).`,
+    },
+  });
+}
+
 // Serviço de streaming (Netflix, Disney+, Globoplay...) aberto em tela
 // cheia na TV/projeção, na sessão persistente própria: loga uma vez e
 // fica salvo neste PC. Sem preload: o site não enxerga o programa.
 // HONESTIDADE: Netflix/Disney+ usam proteção Widevine e o Electron não
 // traz a licença completa — pode tocar em qualidade baixa ou recusar.
 // Não há contorno de DRM aqui; o aviso aparece ao adicionar o serviço.
-function openService(service) {
+function openService(service, mode) {
   if (!service || !/^https:\/\//.test(service.url || '')) return playback;
+  const openMode = mode === 'embedded' || mode === 'browser'
+    ? mode : ((library.settings && library.settings.serviceOpenMode) || 'browser');
+  if (openMode === 'browser') return openServiceInBrowser(service);
   // Abrir o serviço PAUSA o que estava tocando atrás (filme local, hino
   // ou plano B) — era o bug do Prime abrindo com o filme tocando junto.
   saveCurrentPosition();
   if (projectionFallback) fallbackVideoJs('v.pause();');
   playback.playing = false;
+  playback.queue = []; // serviço toma a tela: o anterior encerra de vez
+  closeExternalBrowser();
   if (!serviceWin || serviceWin.isDestroyed()) {
     const displays = screen.getAllDisplays();
     const target = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) || displays[0];
@@ -502,13 +625,38 @@ function openService(service) {
   for (const ms of [1200, 3000]) setTimeout(applyFallbackVolume, ms);
   return setPlayback({
     mode: 'service', item: null, bible: null, screen: null, playing: true, position: 0, duration: 0,
-    service: { id: service.id || null, name: service.name, url: service.url },
+    service: {
+      id: service.id || null, name: service.name, url: service.url,
+      mode: 'embedded', controllable: true,
+      note: 'Aberto dentro do programa. Prime Video/HBO Max podem recusar o vídeo aqui (proteção Widevine); nesse caso abra no navegador.',
+    },
   });
 }
 
 function closeService() {
+  closeExternalBrowser();
   if (serviceWin && !serviceWin.isDestroyed()) serviceWin.close();
   serviceWin = null;
+}
+
+// Fechar a projeção de verdade (pedido do celular): fecha a janela da
+// TV e qualquer serviço aberto nela, e o estado volta para as
+// boas-vindas — abrir de novo mostra a imagem escolhida, não o filme
+// antigo. Não fecha o operador.
+function closeProjection() {
+  closeService();
+  if (projectionWin && !projectionWin.isDestroyed()) projectionWin.close();
+  projectionWin = null;
+  projectionFallback = false;
+  playback.projectionOpen = false;
+  return projectScreen();
+}
+
+function openProjection() {
+  createProjection();
+  playback.projectionOpen = true;
+  if (playback.mode === 'welcome') return projectScreen();
+  return setPlayback({});
 }
 
 // YouTube dentro do programa: janela de navegação na mesma sessão do
@@ -603,13 +751,57 @@ function handleCommand(cmd) {
   if (type === 'service-open') {
     const service = (library.services || []).find((sv) => sv.id === cmd.serviceId)
       || (cmd.url ? { name: cmd.name || 'Serviço', url: cmd.url } : null);
-    return openService(service);
+    if (cmd.mode === 'browser' || cmd.mode === 'embedded') {
+      library.settings = { ...(library.settings || {}), serviceOpenMode: cmd.mode };
+      saveLibrary();
+    }
+    return openService(service, cmd.mode);
   }
+  // Fechar/abrir a projeção (botão no celular e no operador).
+  if (type === 'projection-close') return closeProjection();
+  if (type === 'projection-open') return openProjection();
+  if (type === 'projection-toggle') {
+    return (projectionWin && !projectionWin.isDestroyed()) ? closeProjection() : openProjection();
+  }
+  // Tema escolhido no PC ou no celular vale nos dois e fica salvo.
+  if (type === 'theme') {
+    library.theme = themesLib.normalizeTheme(cmd.theme);
+    saveLibrary();
+    send('library', library);
+    return setPlayback({});
+  }
+  // Navegador do streaming escolhido em Configurações (PC ou celular).
+  if (type === 'streaming-browser') {
+    const choices = ['auto', 'chrome', 'edge', 'brave', 'system'];
+    if (choices.includes(cmd.browser)) {
+      library.settings = { ...(library.settings || {}), streamingBrowser: cmd.browser };
+      saveLibrary();
+      send('library', library);
+    }
+    return setPlayback({});
+  }
+  // "Continuar de onde parei" ligado/desligado de dentro do álbum
+  // aberto, também pelo celular.
+  if (type === 'album-resume') {
+    const tab = library.tabs.find((t) => t.id === cmd.tabId);
+    const group = tab ? folderLib.findGroup(tab.groups, cmd.groupId) : null;
+    if (group) {
+      group.resume = !!cmd.resume;
+      saveLibrary();
+      send('library', library);
+    }
+    return setPlayback({});
+  }
+  if (type === 'update-check') { checkForUpdates(true); return playback; }
   if (type === 'service-close') {
     closeService();
     return projectScreen();
   }
   if (type === 'service-back') {
+    if (externalBrowser) {
+      closeService();
+      return projectScreen();
+    }
     if (serviceWin && !serviceWin.isDestroyed() && serviceWin.webContents.canGoBack()) {
       serviceWin.webContents.goBack();
     } else {
@@ -664,6 +856,11 @@ function handleCommand(cmd) {
     if (!projectionWin || projectionWin.isDestroyed()) createProjection();
     else if (projectionFallback) loadProjectionPage();
   }
+  // Serviço no navegador externo: pause/±10s/volume de dentro do
+  // navegador não dá para mandar daqui — não finge que mandou.
+  if (externalBrowser && ['play', 'pause', 'toggle', 'seek', 'seek-to', 'volume', 'mute'].includes(type)) {
+    return playback;
+  }
   // Play/pause/±10s também mexem no vídeo do serviço aberto.
   if (serviceWin && !serviceWin.isDestroyed()) {
     if (type === 'play' || (type === 'toggle' && !playback.playing)) serviceVideoJs('v.play();');
@@ -702,6 +899,7 @@ function handleCommand(cmd) {
           clearTimeout(positionSaveTimer);
           positionSaveTimer = setTimeout(saveLibrary, 600);
         }
+        if (playback.mode === 'welcome') return projectScreen();
         applyStartAt();
       }
       return setPlayback({});
@@ -755,7 +953,13 @@ function createProjection() {
   loadProjectionPage();
   projectionWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   projectionWin.setFullScreen(true);
-  projectionWin.on('closed', () => { projectionWin = null; projectionFallback = false; });
+  playback.projectionOpen = true;
+  projectionWin.on('closed', () => {
+    projectionWin = null;
+    projectionFallback = false;
+    playback.projectionOpen = false;
+    send('playback', playback);
+  });
   return projectionWin;
 }
 
@@ -824,13 +1028,16 @@ function sanitizeConfig(data) {
     });
   }
   return ensureServices(ensureScreens(ensureBibleTab({
-    theme: data.theme === 'light' ? 'light' : 'dark',
+    theme: themesLib.normalizeTheme(data.theme),
     settings: {
       adblock: !(data.settings && data.settings.adblock === false),
       volume: Math.min(100, Math.max(0, Number(data.settings && data.settings.volume) || 100)),
       muted: !!(data.settings && data.settings.muted),
       sortMode: ['auto', 'numeric', 'alpha', 'playlist', 'date'].includes(data.settings && data.settings.sortMode)
         ? data.settings.sortMode : 'auto',
+      streamingBrowser: ['auto', 'chrome', 'edge', 'brave', 'system'].includes(data.settings && data.settings.streamingBrowser)
+        ? data.settings.streamingBrowser : 'auto',
+      serviceOpenMode: data.settings && data.settings.serviceOpenMode === 'embedded' ? 'embedded' : 'browser',
     },
     tabs,
     screens,
@@ -940,6 +1147,13 @@ function installUpdate() {
 }
 
 app.whenReady().then(async () => {
+  // Backup automático da biblioteca ao abrir (cópia datada em
+  // userData/backups, últimas 10; não apaga nada do usuário).
+  try {
+    backupLib.backupLibrary(dataFile(), path.join(app.getPath('userData'), 'backups'), { keep: 10 });
+  } catch (e) {
+    console.error('Backup automático da biblioteca falhou:', e && e.message);
+  }
   library = loadLibrary();
   if (library.settings && typeof library.settings.volume === 'number') {
     playback.volume = Math.min(100, Math.max(0, library.settings.volume));
@@ -959,7 +1173,7 @@ app.whenReady().then(async () => {
         refreshFolderGroups(); // pasta-fonte reflete no celular (throttle 15s)
         const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, kind: i.kind || '', thumbnail: i.thumbnail || '' }));
         const slimGroups = (groups) => (groups || []).map((g) => ({
-          id: g.id, name: g.name, kind: g.kind || '',
+          id: g.id, name: g.name, kind: g.kind || '', resume: !!g.resume,
           cover: g.cover || (g.items.find((i) => i.thumbnail) || {}).thumbnail || '',
           items: slim(g.items),
           groups: slimGroups(g.groups),
@@ -967,6 +1181,13 @@ app.whenReady().then(async () => {
         const tab = currentTab();
         return {
           playback,
+          theme: themesLib.normalizeTheme(library.theme),
+          themes: themesLib.THEMES,
+          projectionOpen: !!(projectionWin && !projectionWin.isDestroyed()),
+          browsers: detectedBrowsers().map((b) => ({ id: b.id, name: b.name })),
+          streamingBrowser: (library.settings && library.settings.streamingBrowser) || 'auto',
+          serviceOpenMode: (library.settings && library.settings.serviceOpenMode) || 'browser',
+          update: updateState,
           sortMode: (library.settings && library.settings.sortMode) || 'auto',
           screens: (library.screens || []).map((s) => ({ id: s.id, name: s.name })),
           services: (library.services || []).map((sv) => ({ id: sv.id, name: sv.name })),
@@ -1015,8 +1236,16 @@ app.whenReady().then(async () => {
       }
     };
     for (const t of (next && next.tabs) || []) applyMain(t.groups);
+    const theme = themesLib.normalizeTheme(library && library.theme);
+    const streamingBrowser = library && library.settings && library.settings.streamingBrowser;
+    const serviceOpenMode = library && library.settings && library.settings.serviceOpenMode;
     library = ensureServices(ensureScreens(ensureBibleTab(next)));
-    library.settings = { ...(library.settings || {}), volume, muted };
+    library.theme = theme;
+    library.settings = {
+      ...(library.settings || {}), volume, muted,
+      ...(streamingBrowser ? { streamingBrowser } : {}),
+      ...(serviceOpenMode ? { serviceOpenMode } : {}),
+    };
     saveLibrary(); send('library', library);
     if (adblockEnabled() && !adblocker) setupAdblock(); else applyAdblock();
     sendYoutubeStatus();
@@ -1031,7 +1260,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('playback:get', () => playback);
   ipcMain.handle('command', (_e, cmd) => handleCommand(cmd));
-  ipcMain.handle('projection:open', () => { createProjection(); return true; });
+  ipcMain.handle('projection:open', () => { openProjection(); return true; });
+  ipcMain.handle('browsers:list', () => detectedBrowsers().map((b) => ({ id: b.id, name: b.name })));
   ipcMain.handle('remote:info', async () => {
     if (!remoteInfo || remoteInfo.error) return remoteInfo;
     const qr = await QRCode.toDataURL(remoteInfo.url, { width: 320, margin: 1 });

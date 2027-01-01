@@ -58,7 +58,12 @@ function show(id) {
 let localFileKey = null;
 function applyLocalItem(p) {
   clearWatchdog();
-  postToPlayer('pauseVideo');
+  // Veio de um vídeo do YouTube: encerra o iframe, não só pausa.
+  if (frame || currentVideoId) {
+    const keepKey = localFileKey;
+    stopPrevious();
+    localFileKey = keepKey;
+  }
   const video = $('#localVideo');
   const isAudio = p.item.kind === 'audio';
   $('#localAudio').classList.toggle('hidden', !isAudio);
@@ -92,6 +97,31 @@ function applyLocalItem(p) {
   if (p.playing) {
     video.play().then(() => report('▶ Arquivo do PC tocando na projeção.')).catch(() => {});
   } else if (!video.paused) video.pause();
+}
+
+// Encerra de vez o que estava tocando antes: pausa e SOLTA o arquivo
+// local / o iframe do YouTube. Só pausar deixava o filme anterior
+// "pendurado" na tela e ele podia reaparecer quando a música nova
+// terminava (bug da v0.8.0). Reabrir o item recria o player.
+function stopPrevious() {
+  clearWatchdog();
+  postToPlayer('pauseVideo');
+  frame = null;
+  currentVideoId = null;
+  preloadFrame = null;
+  preloadedVideoId = null;
+  playerState = -1;
+  const wrap = $('#playerWrap');
+  if (wrap) wrap.replaceChildren();
+  const preload = $('#preloadWrap');
+  if (preload) preload.replaceChildren();
+  const lv = $('#localVideo');
+  if (lv) {
+    try { lv.pause(); } catch { /* já parado */ }
+    lv.removeAttribute('src');
+    try { lv.load(); } catch { /* sem fonte: é o objetivo */ }
+  }
+  localFileKey = null;
 }
 
 function report(message) {
@@ -257,13 +287,12 @@ function apply(p) {
   current = p;
   syncVolume(p);
   if (p.mode === 'black') {
-    clearWatchdog(); show('#black'); postToPlayer('pauseVideo'); return;
+    stopPrevious(); show('#black'); return;
   }
   if (p.mode === 'service') {
     // O serviço está numa janela própria por cima; aqui pausa TUDO
     // (YouTube, arquivo local e fundo de tela) para não tocar atrás.
-    clearWatchdog(); postToPlayer('pauseVideo');
-    const lv = $('#localVideo'); if (lv && !lv.paused) lv.pause();
+    stopPrevious();
     const wv = $('#welcomeVideo'); if (wv && !wv.paused) wv.pause();
     return;
   }
@@ -283,8 +312,8 @@ function apply(p) {
     const total = (p.bible.verses || []).reduce((n, v) => n + (v.text || '').length, 0);
     box.style.fontSize = total > 700 ? '2.2vw' : total > 350 ? '2.8vw' : '3.4vw';
     $('#bibleTranslation').textContent = p.bible.translation || '';
+    stopPrevious();
     show('#bibleScreen');
-    postToPlayer('pauseVideo');
     return;
   }
   if (p.mode === 'screen' || p.mode === 'welcome' || !p.item) {
@@ -307,14 +336,15 @@ function apply(p) {
     } else if (!video.paused) video.pause();
     $('#welcomeTitle').textContent = s.title || '';
     $('#welcomeText').textContent = s.text || '';
-    show('#welcome'); postToPlayer('pauseVideo'); return;
+    stopPrevious();
+    show('#welcome'); return;
   }
   if (p.item.type === 'text') {
     clearWatchdog();
     $('#textTitle').textContent = p.item.title || '';
     $('#textBody').textContent = p.item.text || '';
+    stopPrevious();
     show('#textScreen');
-    postToPlayer('pauseVideo');
     return;
   }
   if (p.item.type === 'file') { applyLocalItem(p); return; }
@@ -324,6 +354,14 @@ function apply(p) {
     show('#textScreen');
     report('⚠️ Item projetado sem videoId.');
     return;
+  }
+  if (localFileKey) {
+    // Veio de filme/música local: solta o arquivo, não só pausa.
+    const lv = $('#localVideo');
+    try { lv.pause(); } catch { /* já parado */ }
+    lv.removeAttribute('src');
+    try { lv.load(); } catch { /* sem fonte: é o objetivo */ }
+    localFileKey = null;
   }
   if (p.item.videoId !== currentVideoId || !frame) {
     currentVideoId = p.item.videoId;

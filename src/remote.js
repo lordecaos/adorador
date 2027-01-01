@@ -13,12 +13,34 @@ let navTabId = null;
 let navGroupId = null;
 let lastState = null;
 let queueOpen = false; // fila recolhida; abre no botão
+let currentView = 'inicio'; // inicio | buscar | fila | controle
 
-// Igual ao PC: com algo tocando, clicar numa música pergunta antes.
-function askPlayChoice(title) {
+// Navegação inferior: Início/Buscar/Fila/Controle. A busca fica sempre
+// no topo; "Buscar" só leva o dedo até ela e mostra os resultados.
+function setView(view) {
+  currentView = view;
+  document.querySelectorAll('#bottomNav [data-view]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === view);
+  });
+  document.querySelector('#homeSection').classList.toggle('hidden', view === 'controle' || view === 'fila');
+  document.querySelector('#controlPanel').classList.toggle('hidden', view !== 'controle');
+  document.querySelector('#queueSection').classList.toggle('hidden', view !== 'fila');
+  if (view === 'fila') { queueOpen = true; render(); }
+  if (view === 'buscar') {
+    document.querySelector('#homeSection').classList.remove('hidden');
+    window.scrollTo({ top: 0 });
+    document.querySelector('#search').focus();
+  }
+}
+
+// Diálogo de duas escolhas (igual ao PC).
+function askChoice({ title, text, nowLabel, queueLabel }) {
   return new Promise((resolve) => {
     const dlg = document.querySelector('#choiceDialog');
     document.querySelector('#choiceTitle').textContent = title;
+    document.querySelector('#choiceText').textContent = text;
+    document.querySelector('#choiceNow').textContent = nowLabel;
+    document.querySelector('#choiceQueue').textContent = queueLabel;
     dlg.classList.remove('hidden');
     const done = (value) => {
       document.querySelector('#choiceNow').onclick = null;
@@ -30,6 +52,27 @@ function askPlayChoice(title) {
     document.querySelector('#choiceNow').onclick = () => done('now');
     document.querySelector('#choiceQueue').onclick = () => done('queue');
     document.querySelector('#choiceCancel').onclick = () => done(null);
+  });
+}
+
+// Igual ao PC: com algo tocando, clicar numa música pergunta antes.
+function askPlayChoice(title) {
+  return askChoice({
+    title,
+    text: 'Já tem algo tocando. "Tocar agora" substitui e encerra o anterior (a fila dele sai). "Tocar em seguida" coloca na fila.',
+    nowLabel: '▶ Tocar agora',
+    queueLabel: '⏭ Tocar em seguida',
+  });
+}
+
+// Serviço: navegador (recomendado p/ Prime/HBO) ou dentro do programa.
+function askServiceChoice(service) {
+  return askChoice({
+    title: '📺 ' + service.name,
+    text: 'Abrir no navegador (recomendado para Prime Video e HBO Max): abre em tela cheia na TV no navegador do PC, que tem a proteção Widevine licenciada, e o vídeo toca. Daqui dá para fechar; pause e volume são no próprio navegador.\n\n' +
+      'Abrir dentro do programa: o celular espelha a tela, mas Prime/HBO podem recusar o vídeo (Widevine).',
+    nowLabel: '🌐 Abrir no navegador (recomendado p/ Prime/HBO)',
+    queueLabel: 'Abrir dentro do programa',
   });
 }
 
@@ -98,6 +141,31 @@ function render() {
   const s = lastState;
   if (!s) return;
   const p = s.playback || {};
+  // Tema escolhido no PC vale aqui (e vice-versa).
+  if (window.AdoradorThemes) window.AdoradorThemes.applyTheme(document, s.theme);
+  document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themeChoice === s.theme);
+  });
+  const projectionOpen = s.projectionOpen !== undefined ? s.projectionOpen : p.projectionOpen;
+  const projLabel = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
+  document.querySelector('#projectionCloseBtn').textContent = projLabel;
+  document.querySelector('#controlProjectionBtn').querySelector('b').textContent = projLabel;
+  document.querySelector('#nextLine').textContent = p.next
+    ? 'A seguir na fila: ' + p.next.title : '';
+  const serviceNote = document.querySelector('#serviceNote');
+  serviceNote.textContent = p.mode === 'service' && p.service && p.service.note ? p.service.note : '';
+  serviceNote.classList.toggle('hidden', !serviceNote.textContent);
+  const browserSel = document.querySelector('#streamingBrowser');
+  if (document.activeElement !== browserSel && s.streamingBrowser) {
+    browserSel.value = s.streamingBrowser;
+  }
+  document.querySelector('#browsersFound').textContent = (s.browsers || []).length
+    ? 'Encontrados no PC: ' + s.browsers.map((b) => b.name).join(', ') + '.'
+    : 'Nenhum Chrome/Edge/Brave encontrado no PC: abre no navegador padrão do sistema.';
+  if (s.update) {
+    document.querySelector('#updateStatusRemote').textContent =
+      s.update.message || ('Versão atual: v' + (s.update.current || '') + '.');
+  }
   document.querySelector('#muteBtn').textContent = p.muted ? '🔇 Mudo' : '🔊 Som';
   const vol = document.querySelector('#volume');
   if (typeof p.volume === 'number' && document.activeElement !== vol) {
@@ -108,6 +176,11 @@ function render() {
   const queue = p.queue || [];
   document.querySelector('#queueToggle').textContent =
     '⏭ Fila' + (queue.length ? ' (' + queue.length + ')' : '') + (queueOpen ? ' ▾' : ' ▸');
+  document.querySelector('#controlQueueTitle').textContent =
+    '⏭ Fila' + (queue.length ? ' (' + queue.length + ')' : '');
+  document.querySelector('#controlQueueSub').textContent = queue.length
+    ? queue.map((e) => e.item && e.item.title).filter(Boolean).join(' → ')
+    : 'o que toca em seguida';
   qbox.classList.toggle('hidden', !queueOpen);
   qbox.innerHTML = queue.length ? '' : '<p class="muted">Fila vazia. Com algo tocando, toque numa música e escolha “Tocar em seguida”.</p>';
   queue.forEach((entry, i) => {
@@ -136,6 +209,13 @@ function render() {
     p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name :
     p.mode === 'service' && p.service ? '📺 ' + p.service.name + ' na TV' : 'Tela de boas-vindas';
   document.querySelector('#serviceBox').classList.toggle('hidden', p.mode !== 'service');
+  const embeddedService = p.mode === 'service' && p.service && p.service.mode !== 'browser';
+  document.querySelector('#serviceMirror').classList.toggle('hidden', !embeddedService);
+  document.querySelector('#mirrorNote').classList.toggle('hidden', !embeddedService);
+  document.querySelector('.dpad').classList.toggle('hidden', !embeddedService);
+  document.querySelector('#serviceBoxHint').textContent = embeddedService
+    ? 'Toque na foto da TV para clicar onde quer (escolher o filme); arraste para rolar a página.'
+    : 'Serviço aberto no navegador do PC. Daqui dá para fechar o serviço e voltar para as boas-vindas; pause e volume são no próprio navegador.';
   // Barra de progresso: posição/duração e arrastar para ir ao ponto.
   const progressBox = document.querySelector('#progressBox');
   const showProgress = p.mode === 'item' && (p.duration || 0) > 0;
@@ -153,7 +233,11 @@ function render() {
     const b = document.createElement('button');
     b.className = 'chip';
     b.textContent = '📺 ' + service.name;
-    b.onclick = () => send({ type: 'service-open', serviceId: service.id });
+    b.onclick = async () => {
+      const choice = await askServiceChoice(service);
+      if (!choice) return;
+      send({ type: 'service-open', serviceId: service.id, mode: choice === 'now' ? 'browser' : 'embedded' });
+    };
     serviceChips.appendChild(b);
   }
   const sortSel = document.querySelector('#sortMode');
@@ -255,6 +339,19 @@ function render() {
       render();
     };
     box.appendChild(back);
+    const resumeLabel = document.createElement('label');
+    resumeLabel.className = 'resumeSwitch';
+    const resumeInput = document.createElement('input');
+    resumeInput.type = 'checkbox';
+    resumeInput.id = 'resumeToggle';
+    resumeInput.checked = !!group.resume;
+    resumeInput.onchange = () => send({
+      type: 'album-resume', tabId: tab.id, groupId: group.id, resume: resumeInput.checked,
+    });
+    const resumeText = document.createElement('span');
+    resumeText.innerHTML = '⏯ Continuar de onde parei<br><small>neste álbum (bom para filmes)</small>';
+    resumeLabel.append(resumeInput, resumeText);
+    box.appendChild(resumeLabel);
     addGroupCards(group.groups);
     addItems(sortedEntries(group.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: group.id,
@@ -276,7 +373,34 @@ async function refresh() {
     document.querySelector('#now').textContent = 'Sem conexão com o PC. Confira o Wi-Fi.';
   }
 }
-document.querySelector('#search').addEventListener('input', render);
+document.querySelector('#search').addEventListener('input', () => {
+  if (document.querySelector('#search').value.trim() && currentView !== 'inicio') {
+    currentView = 'inicio';
+    document.querySelectorAll('#bottomNav [data-view]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === 'inicio');
+    });
+    document.querySelector('#homeSection').classList.remove('hidden');
+    document.querySelector('#controlPanel').classList.add('hidden');
+    document.querySelector('#queueSection').classList.add('hidden');
+  }
+  render();
+});
+document.querySelectorAll('#bottomNav [data-view]').forEach((b) => {
+  b.onclick = () => setView(b.dataset.view);
+});
+document.querySelector('#controlQueueBtn').onclick = () => setView('fila');
+document.querySelector('#projectionCloseBtn').onclick = () => send({ type: 'projection-toggle' });
+document.querySelector('#controlProjectionBtn').onclick = () => send({ type: 'projection-toggle' });
+document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+  b.onclick = () => {
+    if (window.AdoradorThemes) window.AdoradorThemes.applyTheme(document, b.dataset.themeChoice);
+    send({ type: 'theme', theme: b.dataset.themeChoice });
+  };
+});
+document.querySelector('#streamingBrowser').addEventListener('change', (e) => {
+  send({ type: 'streaming-browser', browser: e.target.value });
+});
+document.querySelector('#updateCheckBtn').onclick = () => send({ type: 'update-check' });
 document.querySelector('#queueToggle').onclick = () => { queueOpen = !queueOpen; render(); };
 document.querySelector('#sortMode').addEventListener('change', (e) => {
   // A organização escolhida no celular vale no PC também (fica salva).
@@ -313,7 +437,7 @@ const mirror = document.querySelector('#serviceMirror');
 let mirrorTimer = null;
 function refreshMirror() {
   const p = (lastState && lastState.playback) || {};
-  if (p.mode !== 'service') return;
+  if (p.mode !== 'service' || (p.service && p.service.mode === 'browser')) return;
   mirror.src = '/api/service-screen?t=' + Date.now();
 }
 setInterval(refreshMirror, 1500);

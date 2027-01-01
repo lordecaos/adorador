@@ -1,0 +1,30 @@
+/* Temas do Adorador (v0.9.0) — variáveis compartilhadas entre a tela
+   do operador (PC) e o controle pelo celular. A troca é a classe/
+   data-theme no body; o layout de cada tela usa estas variáveis.
+   Mockups: opção 2 escura/clara (roxo moderno) e opção 5
+   (minimalista branco/preto). A projeção mantém visual próprio. */
+
+/* Moderna escura (padrão) */
+:root, body[data-theme="moderna-escura"]{
+  --bg:#11131c; --sidebar:#171a26; --panel:#1c1f2e; --panel2:#262b3f;
+  --text:#f0f2fa; --muted:#a5acc3; --accent:#7c3aed; --accent-soft:#a78bfa;
+  --accent-text:#ffffff; --onair:#262042; --border:#343a52;
+  --ok:#22c55e; --danger:#ef4444; --radius:14px; --radius-sm:10px;
+  --shadow:0 14px 40px rgba(0,0,0,.45);
+}
+/* Moderna clara */
+body[data-theme="moderna-clara"]{
+  --bg:#fafafd; --sidebar:#f3f0ff; --panel:#ffffff; --panel2:#ede9ff;
+  --text:#2b2050; --muted:#6e6990; --accent:#7c3aed; --accent-soft:#7c3aed;
+  --accent-text:#ffffff; --onair:#ede9ff; --border:#ddd6f5;
+  --ok:#16a34a; --danger:#dc2626; --radius:14px; --radius-sm:10px;
+  --shadow:0 14px 40px rgba(80,60,160,.18);
+}
+/* Minimalista (tipo Spotify, opção 5): branco, preto, sem enfeite */
+body[data-theme="minimalista"]{
+  --bg:#fcfcfa; --sidebar:#ffffff; --panel:#ffffff; --panel2:#f4f4f2;
+  --text:#191919; --muted:#8c8c8c; --accent:#191919; --accent-soft:#191919;
+  --accent-text:#ffffff; --onair:#f0f0ee; --border:#e7e7e3;
+  --ok:#191919; --danger:#b91c1c; --radius:6px; --radius-sm:4px;
+  --shadow:none;
+}

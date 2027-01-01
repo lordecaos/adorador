@@ -75,12 +75,15 @@ function askText(title, initial = '', { multiline = false, allowEmpty = false } 
   });
 }
 
-// "Tocar agora ou em seguida?" quando já tem algo tocando.
-function askPlayChoice(title) {
+// Diálogo de duas escolhas (tocar agora/em seguida; serviço no
+// navegador/dentro do programa).
+function askChoice({ title, text, nowLabel, queueLabel }) {
   return new Promise((resolve) => {
     const dlg = $('#choiceDialog');
     $('#choiceTitle').textContent = title;
-    $('#choiceText').textContent = 'Já tem algo tocando. Quer substituir agora ou colocar na fila para tocar em seguida?';
+    $('#choiceText').textContent = text;
+    $('#choiceNow').textContent = nowLabel;
+    $('#choiceQueue').textContent = queueLabel;
     dlg.classList.remove('hidden');
     const done = (value) => {
       $('#choiceNow').onclick = null;
@@ -92,6 +95,31 @@ function askPlayChoice(title) {
     $('#choiceNow').onclick = () => done('now');
     $('#choiceQueue').onclick = () => done('queue');
     $('#choiceCancel').onclick = () => done(null);
+  });
+}
+
+// "Tocar agora ou em seguida?" quando já tem algo tocando. Tocar agora
+// encerra o anterior de vez (a fila dele sai junto).
+function askPlayChoice(title) {
+  return askChoice({
+    title,
+    text: 'Já tem algo tocando. "Tocar agora" substitui e encerra o anterior (a fila dele sai). "Tocar em seguida" coloca na fila.',
+    nowLabel: '▶ Tocar agora',
+    queueLabel: '⏭ Tocar em seguida',
+  });
+}
+
+// Serviço de streaming: navegador (recomendado p/ Prime/HBO) ou dentro
+// do programa (com o aviso honesto do Widevine).
+function askServiceChoice(service) {
+  const remembered = library.settings && library.settings.serviceOpenMode === 'embedded'
+    ? ' Da última vez você abriu dentro do programa.' : '';
+  return askChoice({
+    title: '📺 ' + service.name,
+    text: 'Abrir no navegador (recomendado para Prime Video e HBO Max): o serviço abre em tela cheia na TV no navegador do PC, que tem a proteção Widevine licenciada, e o vídeo toca. Pelo celular dá para fechar; pause e volume são no próprio navegador.\n\n' +
+      'Abrir dentro do programa: o login fica salvo aqui e o celular espelha a tela, mas Prime/HBO podem recusar o vídeo (Widevine).' + remembered,
+    nowLabel: '🌐 Abrir no navegador (recomendado p/ Prime/HBO)',
+    queueLabel: 'Abrir dentro do programa',
   });
 }
 
@@ -333,8 +361,15 @@ function renderGroupCards(box, tab, groups) {
 }
 
 function render() {
-  document.body.classList.toggle('light', library.theme === 'light');
-  $('#themeBtn').textContent = library.theme === 'light' ? '🌙 Escuro' : '☀️ Claro';
+  const theme = window.AdoradorThemes.applyTheme(document, library.theme);
+  library.theme = theme;
+  document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themeChoice === theme);
+  });
+  const browserSel = $('#streamingBrowser');
+  if (document.activeElement !== browserSel) {
+    browserSel.value = (library.settings && library.settings.streamingBrowser) || 'auto';
+  }
   $('#settingsBtn').classList.toggle('editing', editMode);
   $('#settingsBtn').textContent = editMode ? '✔ Concluir edição' : '⚙ Configurações';
   $('#editTools').classList.toggle('hidden', !editMode);
@@ -431,6 +466,8 @@ function render() {
     $('#crumbTitle').textContent =
       `${tab.name} › ${trail.map((g) => g.name).join(' › ')} (${groupCount(group)})`;
     $('#backBtn').textContent = trail.length > 1 ? `⬅ ${trail[trail.length - 2].name}` : `⬅ ${tab.name}`;
+    // Interruptor visível dentro do álbum aberto (não só no menu ⋯).
+    $('#resumeToggle').checked = !!group.resume;
   }
   $('#clearLoose').classList.toggle('hidden', !!group);
   $('#clearGroup').classList.toggle('hidden', !group || group.kind === 'folder');
@@ -498,6 +535,15 @@ function render() {
     playback.mode === 'black' ? '⬛ Tela preta' :
     playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` :
     playback.mode === 'service' && playback.service ? `📺 ${playback.service.name} na TV/projeção` : 'Tela de boas-vindas';
+  $('#nextPlaying').textContent = playback.next
+    ? `A seguir na fila: ${playback.next.title}` : '';
+  const projectionOpen = !!playback.projectionOpen;
+  $('#projectionBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
+  $('#projectionCloseBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
+  $('#controlProjectionBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
+  $('#serviceNote').textContent =
+    playback.mode === 'service' && playback.service && playback.service.note
+      ? playback.service.note : '';
   $('#serviceTools').classList.toggle('hidden', playback.mode !== 'service');
   renderProgress(playback.position || 0, playback.duration || progressDuration);
 
@@ -651,9 +697,14 @@ function renderServices() {
     open.className = 'open';
     open.textContent = '📺 ' + service.name;
     open.title = 'Abrir na TV/projeção';
-    open.onclick = () => {
-      window.adorador.command({ type: 'service-open', serviceId: service.id });
-      status(`📺 Abrindo ${service.name} na TV/projeção. Volume, pause e voltar pelo celular ou aqui.`);
+    open.onclick = async () => {
+      const choice = await askServiceChoice(service);
+      if (!choice) return;
+      const mode = choice === 'now' ? 'browser' : 'embedded';
+      await window.adorador.command({ type: 'service-open', serviceId: service.id, mode });
+      status(mode === 'browser'
+        ? `📺 Abrindo ${service.name} no navegador, em tela cheia na TV. Pelo celular dá para fechar; pause e volume são no navegador.`
+        : `📺 Abrindo ${service.name} dentro do programa, na TV/projeção. Se o vídeo for recusado (Widevine), abra no navegador.`);
     };
     row.appendChild(open);
     if (editMode) {
@@ -772,6 +823,14 @@ async function init() {
     library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
   }
   $('#sortMode').value = sortMode();
+  $('#shortcutHelp').textContent = window.AdoradorShortcuts.HELP;
+  $('#shortcutHelpSettings').textContent = '⌨️ ' + window.AdoradorShortcuts.HELP;
+  try {
+    const browsers = await window.adorador.listBrowsers();
+    $('#browsersFound').textContent = browsers.length
+      ? 'Encontrados neste PC: ' + browsers.map((b) => b.name).join(', ') + '.'
+      : 'Nenhum Chrome/Edge/Brave encontrado nos lugares padrão: o serviço abre no navegador padrão do sistema.';
+  } catch { $('#browsersFound').textContent = ''; }
   activeTabId = library.tabs[0].id;
   playback = await window.adorador.getPlayback();
   render();
@@ -798,11 +857,48 @@ $('#settingsBtn').onclick = () => {
     ? 'Modo edição: renomear/excluir abas e álbuns, criar e importar conteúdo, exportar/importar.'
     : '');
 };
-$('#themeBtn').onclick = async () => {
-  library.theme = library.theme === 'light' ? 'dark' : 'light';
-  await save(); render();
+document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+  b.onclick = async () => {
+    // O comando salva e avisa o celular: o tema vale nos dois.
+    library.theme = b.dataset.themeChoice;
+    render();
+    await window.adorador.command({ type: 'theme', theme: library.theme });
+    status('🎨 Tema aplicado aqui e no celular.');
+  };
+});
+$('#projectionBtn').onclick = () => window.adorador.command({ type: 'projection-toggle' });
+$('#projectionCloseBtn').onclick = () => window.adorador.command({ type: 'projection-toggle' });
+$('#controlProjectionBtn').onclick = () => window.adorador.command({ type: 'projection-toggle' });
+$('#controlBtn').onclick = () => $('#controlPanel').classList.toggle('open');
+$('#updatesBtn').onclick = () => {
+  $('#controlPanel').classList.add('open');
+  $('#updatesTitle').scrollIntoView({ behavior: 'smooth' });
 };
-$('#projectionBtn').onclick = () => window.adorador.openProjection();
+$('#streamingBrowser').onchange = async (e) => {
+  library.settings.streamingBrowser = e.target.value;
+  await window.adorador.command({ type: 'streaming-browser', browser: e.target.value });
+  status('🌐 Navegador do streaming salvo (vale no celular também).');
+};
+// Interruptor "Continuar de onde parei" dentro do álbum aberto.
+$('#resumeToggle').onchange = async (e) => {
+  const group = activeGroup();
+  if (!group) return;
+  group.resume = e.target.checked;
+  await save(); render();
+  status(group.resume
+    ? `⏯ Álbum "${group.name}": vai continuar de onde parou em cada item.`
+    : `Álbum "${group.name}": itens voltam a começar do início.`);
+};
+// Atalhos de teclado do operador (não atrapalham digitação).
+document.addEventListener('keydown', (e) => {
+  if (!$('#askDialog').classList.contains('hidden') ||
+      !$('#choiceDialog').classList.contains('hidden')) return;
+  const cmd = window.AdoradorShortcuts.shortcutForEvent(e);
+  if (!cmd) return;
+  e.preventDefault();
+  if (cmd.type === 'queue-toggle') { queueOpen = !queueOpen; render(); return; }
+  window.adorador.command(cmd);
+});
 $('#updateCheck').onclick = async () => renderUpdateStatus(await window.adorador.checkUpdates());
 $('#updateDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
 $('#updateInstall').onclick = async () => {
@@ -983,7 +1079,12 @@ $('#importConfig').onclick = async () => {
   $('#sortMode').value = sortMode();
   activeTabId = library.tabs[0].id;
     activeGroupId = null;
-    await save(); render();
+    const importedTheme = library.theme;
+    const importedBrowser = library.settings && library.settings.streamingBrowser;
+    await save();
+    if (importedTheme) await window.adorador.command({ type: 'theme', theme: importedTheme });
+    if (importedBrowser) await window.adorador.command({ type: 'streaming-browser', browser: importedBrowser });
+    render();
     status('✅ Configuração importada: suas abas agora são as do arquivo.');
   } catch (e) { status('❌ ' + e.message); }
 };
@@ -1132,7 +1233,13 @@ window.adorador.onLibrary((lib) => {
     render();
     return;
   }
-  library.settings = { ...(library.settings || {}), sortMode: lib.settings.sortMode };
+  library.settings = {
+    ...(library.settings || {}),
+    sortMode: lib.settings.sortMode,
+    streamingBrowser: lib.settings.streamingBrowser,
+    serviceOpenMode: lib.settings.serviceOpenMode,
+  };
+  if (lib.theme) library.theme = lib.theme;
   $('#sortMode').value = sortMode();
   render();
 });
