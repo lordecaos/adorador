@@ -14,6 +14,15 @@ let navGroupId = null;
 let lastState = null;
 let queueOpen = false; // fila recolhida; abre no botão
 let currentView = 'inicio'; // inicio | buscar | fila | controle
+// Ícone do tema atual + texto (botões cujo rótulo muda em código).
+const iconLabel = (name, label) => window.AdoradorIcons
+  ? window.AdoradorIcons.iconLabel(name, label, lastState && lastState.theme)
+  : label;
+function clearSearch() {
+  const input = document.querySelector('#search');
+  if (input.value) input.value = '';
+  render();
+}
 const expandedTabIds = new Set(); // abas expansíveis no celular
 
 // Navegação inferior: Início/Buscar/Fila/Controle. A busca fica sempre
@@ -35,13 +44,13 @@ function setView(view) {
 }
 
 // Diálogo de duas escolhas (igual ao PC).
-function askChoice({ title, text, nowLabel, queueLabel }) {
+function askChoice({ title, text, nowLabel, queueLabel, nowIcon = 'play', queueIcon = 'queue' }) {
   return new Promise((resolve) => {
     const dlg = document.querySelector('#choiceDialog');
     document.querySelector('#choiceTitle').textContent = title;
     document.querySelector('#choiceText').textContent = text;
-    document.querySelector('#choiceNow').textContent = nowLabel;
-    document.querySelector('#choiceQueue').textContent = queueLabel;
+    document.querySelector('#choiceNow').innerHTML = iconLabel(nowIcon, nowLabel);
+    document.querySelector('#choiceQueue').innerHTML = iconLabel(queueIcon, queueLabel);
     dlg.classList.remove('hidden');
     const done = (value) => {
       document.querySelector('#choiceNow').onclick = null;
@@ -61,19 +70,20 @@ function askPlayChoice(title) {
   return askChoice({
     title,
     text: 'Já tem algo tocando. "Tocar agora" substitui e encerra o anterior (a fila dele sai). "Tocar em seguida" coloca na fila.',
-    nowLabel: '▶ Tocar agora',
-    queueLabel: '⏭ Tocar em seguida',
+    nowLabel: 'Tocar agora',
+    queueLabel: 'Tocar em seguida',
   });
 }
 
 // Serviço: navegador (recomendado p/ Prime/HBO) ou dentro do programa.
 function askServiceChoice(service) {
   return askChoice({
-    title: '📺 ' + service.name,
+    title: service.name,
     text: 'Abrir no navegador (recomendado para Prime Video e HBO Max): abre em tela cheia na TV no navegador do PC, que tem a proteção Widevine licenciada, e o vídeo toca. Daqui dá para fechar; pause e volume são no próprio navegador.\n\n' +
       'Abrir dentro do programa: o celular espelha a tela, mas Prime/HBO podem recusar o vídeo (Widevine).',
-    nowLabel: '🌐 Abrir no navegador (recomendado p/ Prime/HBO)',
+    nowLabel: 'Abrir no navegador (recomendado p/ Prime/HBO)',
     queueLabel: 'Abrir dentro do programa',
+    nowIcon: 'tv', queueIcon: 'projection',
   });
 }
 
@@ -83,11 +93,13 @@ async function playEntry(entry) {
     const choice = await askPlayChoice(entry.item.title);
     if (choice === 'queue') {
       send({ type: 'queue-add', items: [{ tabId: entry.tabId, groupId: entry.groupId, index: entry.index }] });
+      clearSearch();
       return;
     }
     if (choice !== 'now') return;
   }
   send({ type: 'project', tabId: entry.tabId, groupId: entry.groupId, index: entry.index });
+  clearSearch();
 }
 
 function filterEntries(entries, q) {
@@ -148,9 +160,10 @@ function render() {
     b.classList.toggle('active', b.dataset.themeChoice === s.theme);
   });
   const projectionOpen = s.projectionOpen !== undefined ? s.projectionOpen : p.projectionOpen;
-  const projLabel = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
-  document.querySelector('#projectionCloseBtn').textContent = projLabel;
-  document.querySelector('#controlProjectionBtn').querySelector('b').textContent = projLabel;
+  const projHtml = iconLabel(projectionOpen ? 'close' : 'projection',
+    projectionOpen ? 'Fechar projeção' : 'Abrir projeção');
+  document.querySelector('#projectionCloseBtn').innerHTML = projHtml;
+  document.querySelector('#controlProjectionBtn').querySelector('b').innerHTML = projHtml;
   document.querySelector('#nextLine').textContent = p.next
     ? 'A seguir na fila: ' + p.next.title : '';
   const serviceNote = document.querySelector('#serviceNote');
@@ -167,7 +180,11 @@ function render() {
     document.querySelector('#updateStatusRemote').textContent =
       s.update.message || ('Versão atual: v' + (s.update.current || '') + '.');
   }
-  document.querySelector('#muteBtn').textContent = p.muted ? '🔇 Mudo' : '🔊 Som';
+  document.querySelector('#muteBtn').innerHTML =
+    iconLabel(p.muted ? 'mute' : 'volume', p.muted ? 'Mudo' : 'Som');
+  document.querySelector('#fixedToggle').innerHTML = iconLabel(
+    p.mode === 'item' && p.playing ? 'pause' : 'play',
+    p.mode === 'item' && p.playing ? 'Pausar' : 'Tocar');
   const vol = document.querySelector('#volume');
   if (typeof p.volume === 'number' && document.activeElement !== vol) {
     vol.value = p.volume;
@@ -175,10 +192,10 @@ function render() {
   }
   const qbox = document.querySelector('#queueBox');
   const queue = p.queue || [];
-  document.querySelector('#queueToggle').textContent =
-    '⏭ Fila' + (queue.length ? ' (' + queue.length + ')' : '') + (queueOpen ? ' ▾' : ' ▸');
-  document.querySelector('#controlQueueTitle').textContent =
-    '⏭ Fila' + (queue.length ? ' (' + queue.length + ')' : '');
+  document.querySelector('#queueToggle').innerHTML = iconLabel('queue',
+    'Fila' + (queue.length ? ' (' + queue.length + ')' : '') + (queueOpen ? ' ▾' : ' ▸'));
+  document.querySelector('#controlQueueTitle').innerHTML = iconLabel('queue',
+    'Fila' + (queue.length ? ' (' + queue.length + ')' : ''));
   document.querySelector('#controlQueueSub').textContent = queue.length
     ? queue.map((e) => e.item && e.item.title).filter(Boolean).join(' → ')
     : 'o que toca em seguida';
@@ -203,12 +220,14 @@ function render() {
     row.append(label, up, down, del);
     qbox.appendChild(row);
   });
-  document.querySelector('#now').textContent =
-    p.mode === 'item' && p.item ? '▶ ' + p.item.title :
-    p.mode === 'bible' && p.bible ? '📖 ' + p.bible.reference :
-    p.mode === 'black' ? '⬛ Tela preta' :
-    p.mode === 'screen' && p.screen ? '🖼️ ' + p.screen.name :
-    p.mode === 'service' && p.service ? '📺 ' + p.service.name + ' na TV' : 'Tela de boas-vindas';
+  document.querySelector('#now').innerHTML =
+    p.mode === 'item' && p.item ? iconLabel('play', p.item.title) :
+    p.mode === 'bible' && p.bible ? iconLabel('bible', p.bible.reference) :
+    p.mode === 'black' ? iconLabel('black', 'Tela preta') :
+    p.mode === 'test' ? iconLabel('check', 'Tela de teste do pré-culto') :
+    p.mode === 'screen' && p.screen ? iconLabel('welcome', p.screen.name) :
+    p.mode === 'service' && p.service ? iconLabel('tv', p.service.name + ' na TV')
+      : iconLabel('welcome', 'Tela de boas-vindas');
   document.querySelector('#serviceBox').classList.toggle('hidden', p.mode !== 'service');
   const embeddedService = p.mode === 'service' && p.service && p.service.mode !== 'browser';
   document.querySelector('#serviceMirror').classList.toggle('hidden', !embeddedService);
@@ -233,7 +252,7 @@ function render() {
   for (const service of s.services || []) {
     const b = document.createElement('button');
     b.className = 'chip';
-    b.textContent = '📺 ' + service.name;
+    b.innerHTML = iconLabel('tv', service.name);
     b.onclick = async () => {
       const choice = await askServiceChoice(service);
       if (!choice) return;
@@ -243,13 +262,19 @@ function render() {
   }
   const sortSel = document.querySelector('#sortMode');
   if (document.activeElement !== sortSel && s.sortMode) sortSel.value = s.sortMode;
+  const useModeSel = document.querySelector('#useModeRemote');
+  if (document.activeElement !== useModeSel && s.useMode) useModeSel.value = s.useMode;
+  const showWelcomeBox = document.querySelector('#showWelcomeRemote');
+  if (document.activeElement !== showWelcomeBox) {
+    showWelcomeBox.checked = s.showWelcomeOnStart !== false;
+  }
   // Telas de espera para projetar pelo celular (boas-vindas e outras).
   const screenChips = document.querySelector('#screenChips');
   screenChips.innerHTML = '';
   for (const screen of s.screens || []) {
     const b = document.createElement('button');
     b.className = 'chip';
-    b.textContent = '🖼️ ' + screen.name;
+    b.innerHTML = iconLabel('welcome', screen.name);
     b.onclick = () => send({ type: 'screen', screenId: screen.id });
     screenChips.appendChild(b);
   }
@@ -288,7 +313,7 @@ function render() {
     for (const g of tab.groups) {
       const b = document.createElement('button');
       b.className = 'chip';
-      b.textContent = '💿 ' + g.name;
+      b.innerHTML = iconLabel('music', g.name);
       b.onclick = () => { navGroupId = g.id; render(); };
       albums.appendChild(b);
     }
@@ -296,15 +321,17 @@ function render() {
   }
 
   const q = document.querySelector('#search').value.trim().toLowerCase();
+  document.querySelector('#searchClear').classList.toggle('hidden', !q);
   document.querySelector('#tabName').textContent = q
-    ? '🔎 Resultados em todas as abas'
+    ? 'Resultados logo abaixo da busca'
     : group ? `${tab.name} › ${trail.map((g) => g.name).join(' › ')}` : (tab ? 'Aba: ' + tab.name : '');
 
   const box = document.querySelector('#content');
   box.innerHTML = '';
   const sortedEntries = (entries) => (window.AdoradorSort
     ? window.AdoradorSort.sortEntries(entries, s.sortMode || 'auto') : entries);
-  const addItems = (entries, showOrigin) => {
+  const addItems = (entries, showOrigin, targetBox) => {
+    const box = targetBox || document.querySelector('#content');
     entries.slice(0, 200).forEach((e) => {
       const row = document.createElement('div');
       row.className = 'row';
@@ -312,7 +339,10 @@ function render() {
       const onAir = p.mode === 'item' && p.tabId === e.tabId &&
         (p.groupId || null) === (e.groupId || null) && p.index === e.index;
       b.className = 'item' + (onAir ? ' onair' : '');
-      b.textContent = (e.item.type === 'text' ? '📖 ' : e.item.type === 'file' ? (e.item.kind === 'video' ? '🎬 ' : '🎵 ') : '🎵 ') + e.item.title;
+      b.innerHTML = iconLabel(
+        e.item.type === 'text' ? 'bible'
+          : e.item.type === 'file' ? (e.item.kind === 'video' ? 'film' : 'music') : 'music',
+        e.item.title);
       if (showOrigin) {
         const small = document.createElement('small');
         small.textContent = e.origin;
@@ -321,7 +351,7 @@ function render() {
       b.onclick = () => playEntry(e);
       const q = document.createElement('button');
       q.className = 'qbtn';
-      q.textContent = '⏭';
+      q.innerHTML = '<span class="iconSlot" data-icon="queue"></span>';
       q.title = 'Tocar em seguida (fila)';
       q.onclick = () => send({ type: 'queue-add', items: [{ tabId: e.tabId, groupId: e.groupId, index: e.index }] });
       row.append(b, q);
@@ -341,7 +371,7 @@ function render() {
     for (const g of groups) {
       const card = document.createElement('button');
       card.className = 'group';
-      card.innerHTML = `${g.cover ? `<img src="${g.cover}" alt="">` : `<div class="cover">${g.kind === 'folder' ? '🗂️' : '💿'}</div>`}
+      card.innerHTML = `${g.cover ? `<img src="${g.cover}" alt="">` : `<div class="cover"><span class="iconSlot" data-icon="${g.kind === 'folder' ? 'folder' : 'music'}"></span></div>`}
         <b></b><small>${groupCount(g)} item(ns)${(g.groups || []).length ? ` · ${g.groups.length} sub-álbum(ns)` : ''}</small>`;
       card.querySelector('b').textContent = g.name;
       card.onclick = () => { navGroupId = g.id; render(); };
@@ -350,12 +380,33 @@ function render() {
     box.appendChild(grid);
   };
 
+  const resultsBox = document.querySelector('#searchResults');
   if (q) {
-    addItems(/^\d+$/.test(q) ? filterEntries(tabs.flatMap(tabEntries), q) : sortedEntries(filterEntries(tabs.flatMap(tabEntries), q)), true);
+    // Resultados IMEDIATOS logo abaixo do campo de busca (painel que
+    // abre ali, sem rolar a página). Limpar/Esc fecha; tocar fecha.
+    const found = /^\d+$/.test(q)
+      ? filterEntries(tabs.flatMap(tabEntries), q)
+      : sortedEntries(filterEntries(tabs.flatMap(tabEntries), q));
+    resultsBox.innerHTML = '';
+    const head = document.createElement('h2');
+    head.innerHTML = iconLabel('search',
+      found.length ? `Resultados (${found.length}) — toque para tocar` : 'Nada encontrado');
+    resultsBox.appendChild(head);
+    if (!found.length) {
+      const none = document.createElement('p');
+      none.className = 'muted';
+      none.textContent = 'Confira o nome ou o número do hino e tente de novo.';
+      resultsBox.appendChild(none);
+    }
+    addItems(found, true, resultsBox);
+    resultsBox.classList.remove('hidden');
+    box.innerHTML = '<p class="muted">Os resultados estão logo abaixo da busca, no topo.</p>';
   } else if (group) {
+    resultsBox.classList.add('hidden');
     const back = document.createElement('button');
     back.className = 'item';
-    back.textContent = '⬅ Voltar para ' + (trail.length > 1 ? trail[trail.length - 2].name : tab.name);
+    back.innerHTML = iconLabel('back',
+      'Voltar para ' + (trail.length > 1 ? trail[trail.length - 2].name : tab.name));
     back.onclick = () => {
       navGroupId = trail.length > 1 ? trail[trail.length - 2].id : null;
       render();
@@ -371,7 +422,7 @@ function render() {
       type: 'album-resume', tabId: tab.id, groupId: group.id, resume: resumeInput.checked,
     });
     const resumeText = document.createElement('span');
-    resumeText.innerHTML = '⏯ Continuar de onde parei<br><small>neste álbum (bom para filmes)</small>';
+    resumeText.innerHTML = iconLabel('playPause', 'Continuar de onde parei') + '<br><small>neste álbum (bom para filmes)</small>';
     resumeLabel.append(resumeInput, resumeText);
     box.appendChild(resumeLabel);
     addGroupCards(group.groups);
@@ -380,11 +431,15 @@ function render() {
       origin: `${tab.name} › ${trail.map((g) => g.name).join(' › ')}`,
     }))), false);
   } else if (tab) {
+    resultsBox.classList.add('hidden');
     addGroupCards(tab.groups);
     addItems(sortedEntries(tab.items.map((item, index) => ({
       item, index, tabId: tab.id, groupId: null, origin: tab.name,
     }))), false);
   }
+  if (!q && !group && !tab) resultsBox.classList.add('hidden');
+  // Ícones reagem ao tema (forma/cor por família) também no celular.
+  if (window.AdoradorIcons) window.AdoradorIcons.applyIcons(document, s.theme);
 }
 
 async function refresh() {
@@ -407,6 +462,21 @@ document.querySelector('#search').addEventListener('input', () => {
   }
   render();
 });
+document.querySelector('#searchClear').onclick = () => {
+  clearSearch();
+  document.querySelector('#search').focus();
+};
+document.querySelector('#search').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); clearSearch(); }
+});
+document.querySelector('#useModeRemote').addEventListener('change', (e) => {
+  if (lastState) lastState.useMode = e.target.value;
+  send({ type: 'use-mode', mode: e.target.value });
+});
+document.querySelector('#showWelcomeRemote').addEventListener('change', (e) => {
+  if (lastState) lastState.showWelcomeOnStart = e.target.checked;
+  send({ type: 'welcome-pref', show: e.target.checked });
+});
 document.querySelectorAll('#bottomNav [data-view]').forEach((b) => {
   b.onclick = () => setView(b.dataset.view);
 });
@@ -416,6 +486,8 @@ document.querySelector('#controlProjectionBtn').onclick = () => send({ type: 'pr
 document.querySelectorAll('[data-theme-choice]').forEach((b) => {
   b.onclick = () => {
     if (window.AdoradorThemes) window.AdoradorThemes.applyTheme(document, b.dataset.themeChoice);
+    if (window.AdoradorIcons) window.AdoradorIcons.applyIcons(document, b.dataset.themeChoice);
+    if (lastState) lastState.theme = b.dataset.themeChoice;
     send({ type: 'theme', theme: b.dataset.themeChoice });
   };
 });

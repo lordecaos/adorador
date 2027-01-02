@@ -61,11 +61,25 @@ const MEDIA_TYPES = {
  *   inteiro pela rede).
  * @param {() => Promise<Buffer|null>} [hooks.serviceScreen]  foto atual
  *   da janela do serviço de streaming (espelho no celular).
+ * @param {(info: {at:number, ip:string, kind:string}) => void} [hooks.onRemoteAccess]
+ *   avisado quando um aparelho da rede (não o próprio PC) acessa o
+ *   controle — é o "celular conectado" do teste pré-culto.
  */
 function startRemoteServer(hooks, port = 4780) {
   const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    // Celular conectado (teste pré-culto): acesso vindo da rede local
+    // à página do controle, ao estado ou a um comando. O próprio PC
+    // (127.0.0.1, ex.: a janela de projeção) não conta como celular.
+    const remoteIp = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    const isLoopback = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '';
+    if (!isLoopback && hooks.onRemoteAccess &&
+        ['/', '/index.html', '/api/state', '/api/command'].includes(url.pathname)) {
+      try {
+        hooks.onRemoteAccess({ at: Date.now(), ip: remoteIp, kind: url.pathname });
+      } catch { /* registro é só diagnóstico; nunca derruba o controle */ }
+    }
     const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
     // A projeção também é servida por http://127.0.0.1: o YouTube recusa
     // embed a partir de file:// (origem nula) e o vídeo fica preto.
@@ -75,6 +89,7 @@ function startRemoteServer(hooks, port = 4780) {
       '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
       '/lib/sort.js': ['lib/sort.js', 'text/javascript; charset=utf-8'],
       '/lib/themes.js': ['lib/themes.js', 'text/javascript; charset=utf-8'],
+      '/lib/icons.js': ['lib/icons.js', 'text/javascript; charset=utf-8'],
       '/themes.css': ['themes.css', 'text/css; charset=utf-8'],
       '/projection': ['projection.html', 'text/html; charset=utf-8'],
       '/projection.js': ['projection.js', 'text/javascript; charset=utf-8'],

@@ -41,7 +41,7 @@ function reportProgress(position, duration) {
 }
 
 const $ = (s) => document.querySelector(s);
-const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen', '#localScreen'];
+const SCREENS = ['#welcome', '#textScreen', '#black', '#loading', '#bibleScreen', '#localScreen', '#testScreen'];
 
 function show(id) {
   for (const el of SCREENS) $(el).classList.toggle('hidden', el !== id);
@@ -288,6 +288,12 @@ function apply(p) {
   syncVolume(p);
   if (p.mode === 'black') {
     stopPrevious(); show('#black'); return;
+  }
+  if (p.mode === 'test') {
+    // Teste pré-culto: tela identificável, sem internet/YouTube.
+    stopPrevious(); show('#testScreen');
+    report('✓ Tela de teste projetada. Confirme no operador se viu no telão.');
+    return;
   }
   if (p.mode === 'service') {
     // O serviço está numa janela própria por cima; aqui pausa TUDO

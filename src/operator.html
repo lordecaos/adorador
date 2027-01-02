@@ -144,6 +144,30 @@
     padding:12px 16px;margin:0 0 14px;font-weight:700}
   #updateBanner button{background:var(--accent-text);color:var(--accent);border:0;font-weight:800;padding:10px 16px}
   body[data-theme^="minimalista"] #updateBanner button,body[data-theme^="imagem-minimalista"] #updateBanner button{color:var(--accent-text);background:var(--text)}
+  /* Tela de boas-vindas + teste pré-culto (v0.11.0) */
+  #welcomeOverlay .box{width:min(860px,96vw);max-height:94vh;overflow:auto}
+  .welcomeGrid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px}
+  @media (max-width:720px){.welcomeGrid{grid-template-columns:1fr}}
+  #welcomeQr{width:220px;height:220px;background:#fff;border-radius:10px;display:block;margin:8px auto}
+  .preflightList{list-style:none;margin:10px 0;padding:0;display:flex;flex-direction:column;gap:8px}
+  .preflightItem{display:flex;gap:10px;align-items:flex-start;background:var(--panel2);
+    border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px}
+  .preflightItem .st{flex:0 0 auto;font-size:18px;line-height:1.3}
+  .preflightItem b{display:block}
+  .preflightItem small{color:var(--muted);display:block;margin-top:2px}
+  .preflightItem.pass{border-color:var(--ok)}
+  .preflightItem.fail{border-color:var(--danger)}
+  .preflightItem.warn{border-color:#d97706}
+  .confirmRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 2px}
+  .confirmRow button{padding:10px 14px}
+  #welcomeUpdate{background:var(--accent);color:var(--accent-text);border-radius:var(--radius-sm);
+    padding:10px 14px;font-weight:700;margin:0 0 12px}
+  .useModeRow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .useModeRow label{display:flex;gap:8px;align-items:center;background:var(--panel2);
+    border:1px solid var(--border);border-radius:999px;padding:9px 14px;cursor:pointer;font-weight:600}
+  .useModeRow input{width:20px;height:20px;accent-color:var(--accent)}
+  #updateFilePath{word-break:break-all;user-select:text}
+  .controls .ic{width:1.45em;height:1.45em}
   @media (max-width:1020px){
     #app{grid-template-columns:200px minmax(0,1fr);grid-template-areas:"sidebar header" "sidebar main" "sidebar player"}
     #controlPanel{position:fixed;top:0;right:0;bottom:0;width:min(360px,92vw);z-index:40;margin:0;
@@ -155,50 +179,52 @@
 <body data-theme="moderna-escura">
 <div id="app">
 <aside id="sidebar">
-  <p class="brand">🔥 Adorador</p>
+  <p class="brand"><span class="iconSlot" data-icon="flame"></span> Adorador</p>
   <p class="brandSub">Operador (controle)</p>
-  <details class="section" open><summary>📚 Biblioteca</summary><div class="sectionBody">
+  <details class="section" open><summary><span class="iconSlot" data-icon="library"></span> Biblioteca</summary><div class="sectionBody">
   <nav class="tabs" id="tabs"></nav>
   </div></details>
-  <details class="section" open><summary>◉ Controle</summary><div class="sectionBody">
-  <button id="controlBtn">◉ Controle da projeção</button>
-  <button id="projectionCloseBtn">✕ Fechar projeção</button>
-  <button id="settingsBtn" title="Editar abas, álbuns e compartilhar configuração">⚙ Configurações</button>
-  <button id="updatesBtn">🔄 Atualizações</button>
+  <details class="section" open><summary><span class="iconSlot" data-icon="control"></span> Controle</summary><div class="sectionBody">
+  <button id="controlBtn"><span class="iconSlot" data-icon="control"></span> Controle da projeção</button>
+  <button id="welcomeBtn"><span class="iconSlot" data-icon="welcome"></span> Boas-vindas / teste pré-culto</button>
+  <button id="projectionCloseBtn"><span class="iconSlot" data-icon="close"></span> Fechar projeção</button>
+  <button id="settingsBtn" title="Editar abas, álbuns e compartilhar configuração"><span class="iconSlot" data-icon="settings"></span> Configurações</button>
+  <button id="updatesBtn"><span class="iconSlot" data-icon="update"></span> Atualizações</button>
   </div></details>
-  <details class="section"><summary>🎨 Temas</summary><div class="sectionBody">
+  <details class="section"><summary><span class="iconSlot" data-icon="themes"></span> Temas</summary><div class="sectionBody">
   <div id="themeChoices">
-    <button class="themeChoice" data-theme-choice="moderna-escura">🌙 Moderna escura</button>
-    <button class="themeChoice" data-theme-choice="moderna-clara">☀️ Moderna clara</button>
-    <button class="themeChoice" data-theme-choice="minimalista">◐ Minimalista clara</button>
-    <button class="themeChoice" data-theme-choice="minimalista-escura">◑ Minimalista escura</button>
-    <button class="themeChoice" data-theme-choice="imagem-moderna-escura">🖼️ Moderna da imagem escura</button>
-    <button class="themeChoice" data-theme-choice="imagem-moderna-clara">🖼️ Moderna da imagem clara</button>
-    <button class="themeChoice" data-theme-choice="imagem-minimalista-clara">🖼️ Minimalista da imagem clara</button>
-    <button class="themeChoice" data-theme-choice="imagem-minimalista-escura">🖼️ Minimalista da imagem escura</button>
+    <button class="themeChoice" data-theme-choice="moderna-escura"><span class="iconSlot" data-icon="moon"></span> Moderna escura</button>
+    <button class="themeChoice" data-theme-choice="moderna-clara"><span class="iconSlot" data-icon="sun"></span> Moderna clara</button>
+    <button class="themeChoice" data-theme-choice="minimalista"><span class="iconSlot" data-icon="half"></span> Minimalista clara</button>
+    <button class="themeChoice" data-theme-choice="minimalista-escura"><span class="iconSlot" data-icon="half"></span> Minimalista escura</button>
+    <button class="themeChoice" data-theme-choice="imagem-moderna-escura"><span class="iconSlot" data-icon="image"></span> Moderna da imagem escura</button>
+    <button class="themeChoice" data-theme-choice="imagem-moderna-clara"><span class="iconSlot" data-icon="image"></span> Moderna da imagem clara</button>
+    <button class="themeChoice" data-theme-choice="imagem-minimalista-clara"><span class="iconSlot" data-icon="image"></span> Minimalista da imagem clara</button>
+    <button class="themeChoice" data-theme-choice="imagem-minimalista-escura"><span class="iconSlot" data-icon="image"></span> Minimalista da imagem escura</button>
   </div>
   <p class="muted">Cada tema tem versão clara e escura. O tema escolhido aqui vale também no celular.</p>
   </div></details>
   <p class="muted" id="shortcutHelp"></p>
 </aside>
 <header>
-  <input id="globalSearch" placeholder="🔎 Buscar em tudo: nome, álbum ou número do hino…">
+  <span class="iconSlot" data-icon="search"></span>
+  <input id="globalSearch" placeholder="Buscar em tudo: nome, álbum ou número do hino…">
   <span class="sp"></span>
-  <button id="projectionBtn" class="primary">🖥️ Abrir projeção</button>
+  <button id="projectionBtn" class="primary"><span class="iconSlot" data-icon="projection"></span> Abrir projeção</button>
 </header>
 <main>
   <div id="updateBanner" class="hidden" role="alert">
-    <span id="updateBannerText">🔄 Tem versão nova do Adorador.</span>
-    <button id="updateBannerDownload">⬇ Baixar agora</button>
+    <span id="updateBannerText"><span class="iconSlot" data-icon="update"></span> Tem versão nova do Adorador.</span>
+    <button id="updateBannerDownload"><span class="iconSlot" data-icon="download"></span> Baixar agora</button>
     <button id="updateBannerInstall" class="hidden">Instalar e reiniciar</button>
   </div>
   <section class="panel">
     <div class="crumb hidden" id="crumb">
-      <button id="backBtn">⬅ Voltar</button>
+      <button id="backBtn"><span class="iconSlot" data-icon="back"></span> Voltar</button>
       <h3 id="crumbTitle"></h3>
       <label class="resumeSwitch" id="resumeSwitch" title="Bom para filmes: cada item deste álbum volta do ponto onde parou">
         <input type="checkbox" id="resumeToggle">
-        <span>⏯ Continuar de onde parei<br><small>neste álbum (bom para filmes)</small></span>
+        <span><span class="iconSlot" data-icon="playPause"></span> Continuar de onde parei<br><small>neste álbum (bom para filmes)</small></span>
       </label>
     </div>
     <div class="row" id="searchRow">
@@ -220,22 +246,22 @@
       <div class="row">
         <input id="videoUrl" placeholder="Cole o link de um vídeo avulso">
         <button id="importVideo">Adicionar vídeo</button>
-        <button id="addLocalFile">📁 Arquivo deste PC (música/filme)</button>
-        <button id="addFolder">🗂️ Pasta deste PC como álbum</button>
+        <button id="addLocalFile"><span class="iconSlot" data-icon="folder"></span> Arquivo deste PC (música/filme)</button>
+        <button id="addFolder"><span class="iconSlot" data-icon="folder"></span> Pasta deste PC como álbum</button>
         <button id="addText">Adicionar versículo/aviso</button>
         <button id="newGroup">+ Novo álbum</button>
       </div>
       <div class="row">
-        <button id="clearLoose">🧹 Limpar itens soltos desta aba</button>
-        <button id="clearGroup" class="hidden">🧹 Limpar este álbum</button>
-        <button id="updateGroup" class="hidden">🔄 Atualizar este álbum</button>
+        <button id="clearLoose">Limpar itens soltos desta aba</button>
+        <button id="clearGroup" class="hidden">Limpar este álbum</button>
+        <button id="updateGroup" class="hidden"><span class="iconSlot" data-icon="update"></span> Atualizar este álbum</button>
       </div>
       <p class="muted" id="editHint"></p>
     </div>
     <p id="status"></p>
     <div id="content"></div>
     <div id="biblePanel" class="hidden">
-    <h3>📖 Bíblia no telão</h3>
+    <h3><span class="iconSlot" data-icon="bible"></span> Bíblia no telão</h3>
     <div class="row">
       <select id="bibleTranslation" title="Tradução (só traduções livres de direitos)"></select>
       <select id="bibleBook" title="Livro"></select>
@@ -244,9 +270,9 @@
     <div class="row">
       <label class="muted">Versículo <select id="bibleFrom"></select></label>
       <label class="muted">até <select id="bibleTo"></select></label>
-      <button id="bibleProject" class="primary">▶ Projetar</button>
-      <button id="biblePrev">⬅ Versículo anterior</button>
-      <button id="bibleNext">Próximo versículo ➡</button>
+      <button id="bibleProject" class="primary"><span class="iconSlot" data-icon="play"></span> Projetar</button>
+      <button id="biblePrev"><span class="iconSlot" data-icon="prev"></span> Versículo anterior</button>
+      <button id="bibleNext">Próximo versículo <span class="iconSlot" data-icon="next"></span></button>
     </div>
     <div id="biblePreview" class="muted">Escolha o livro e o capítulo. Na primeira vez o texto do livro baixa da internet e fica guardado neste PC para usar sem internet depois.</div>
     <p class="muted">Só traduções de domínio público, para qualquer igreja usar tranquilo:
@@ -255,38 +281,48 @@
   </section>
 </main>
 <aside class="panel" id="controlPanel">
-    <h3 style="margin-top:0">◉ Controle da projeção</h3>
+    <h3 style="margin-top:0"><span class="iconSlot" data-icon="control"></span> Controle da projeção</h3>
     <div class="row">
-      <button data-cmd="welcome">🖼️ Boas-vindas</button>
-      <button data-cmd="black">⬛ Tela preta</button>
-      <button id="controlProjectionBtn">✕ Fechar projeção</button>
+      <button data-cmd="welcome"><span class="iconSlot" data-icon="welcome"></span> Boas-vindas</button>
+      <button data-cmd="black"><span class="iconSlot" data-icon="black"></span> Tela preta</button>
+      <button id="controlProjectionBtn"><span class="iconSlot" data-icon="close"></span> Fechar projeção</button>
     </div>
-<details class="section"><summary>⏭ Fila de reprodução</summary><div class="sectionBody">
+<details class="section" open><summary><span class="iconSlot" data-icon="settings"></span> Configurações do uso</summary><div class="sectionBody">
+    <p class="muted" style="margin-top:0"><b>Modo de uso</b> — não apaga nada, só muda o destaque ao abrir:</p>
+    <div class="useModeRow" role="radiogroup" aria-label="Modo de uso">
+      <label><input type="radio" name="useMode" value="culto"> <span class="iconSlot" data-icon="welcome"></span> Culto</label>
+      <label><input type="radio" name="useMode" value="pessoal"> <span class="iconSlot" data-icon="home"></span> Pessoal</label>
+    </div>
+    <p class="muted" id="useModeHint">No modo Culto, ao abrir aparece a tela de boas-vindas com o teste pré-culto. No Pessoal, ela é opcional — o teste continua disponível.</p>
+    <p class="muted"><label><input type="checkbox" id="showWelcomeToggle"> Mostrar a tela de boas-vindas ao abrir</label></p>
+    <div class="row"><button id="openWelcomeBtn"><span class="iconSlot" data-icon="welcome"></span> Abrir boas-vindas / teste pré-culto</button></div>
+</div></details>
+<details class="section"><summary><span class="iconSlot" data-icon="queue"></span> Fila de reprodução</summary><div class="sectionBody">
     <div id="queuePanel">
       <button class="queueHead" id="queueToggle" title="Mostrar/esconder a fila">
-        <b id="queueTitle">⏭ Fila de reprodução</b><span class="sp" style="flex:1"></span><span id="queueArrow">▸</span>
+        <b id="queueTitle"><span class="iconSlot" data-icon="queue"></span> Fila de reprodução</b><span class="sp" style="flex:1"></span><span id="queueArrow">▸</span>
       </button>
       <div id="queueBody" class="hidden">
         <div id="queueList"><p class="muted">Fila vazia. Com algo tocando, clique num item e escolha “Tocar em seguida”.</p></div>
         <div class="row hidden" id="queueTools">
-          <button id="queueSkip" class="primary">Pular para o próximo ⏭</button>
+          <button id="queueSkip" class="primary">Pular para o próximo <span class="iconSlot" data-icon="next"></span></button>
           <button id="queueClear">Limpar fila</button>
         </div>
         <p class="muted">Arraste um item da fila para mudar a ordem. Quando a fila acaba, a projeção volta para as boas-vindas.</p>
       </div>
     </div>
 </div></details>
-<details class="section"><summary>🖼️ Telas de espera</summary><div class="sectionBody">
+<details class="section"><summary><span class="iconSlot" data-icon="image"></span> Telas de espera</summary><div class="sectionBody">
     <div id="screensPanel">
-      <h3>🖼️ Telas de espera</h3>
+      <h3><span class="iconSlot" data-icon="image"></span> Telas de espera</h3>
       <div id="screenList"></div>
       <p class="muted">Tela de boas-vindas e outras telas para projetar entre os momentos
-        do culto. Em ⚙ Configurações dá para criar telas e colocar imagem ou vídeo de fundo.</p>
+        do culto. Em Configurações dá para criar telas e colocar imagem ou vídeo de fundo.</p>
     </div>
 </div></details>
     <div id="settingsPanel" class="hidden">
       <hr>
-      <h3>💾 Compartilhar minhas abas</h3>
+      <h3><span class="iconSlot" data-icon="download"></span> Compartilhar minhas abas</h3>
       <p class="muted">Exporte um arquivo com suas abas, álbuns e os links dos vídeos para
         mandar para outra igreja usar igual. Não vai login nem senha no arquivo.</p>
       <div class="row">
@@ -294,19 +330,19 @@
         <button id="importConfig">Importar configuração</button>
       </div>
       <p class="muted">Modo edição ligado: renomear/excluir abas e álbuns, criar aba/álbum
-        e importar conteúdo. Toque em ⚙ Configurações de novo para voltar ao uso normal.</p>
-      <p class="muted">💾 Backup automático: ao abrir, o programa guarda uma cópia datada
+        e importar conteúdo. Toque em Configurações de novo para voltar ao uso normal.</p>
+      <p class="muted">Backup automático: ao abrir, o programa guarda uma cópia datada
         das suas abas e ajustes na pasta <b>backups</b> dos dados do programa
         (mantém as 10 mais recentes, sem apagar nada seu).</p>
       <p class="muted" id="shortcutHelpSettings"></p>
     </div>
-<details class="section"><summary>📺 Serviços de streaming</summary><div class="sectionBody">
+<details class="section"><summary><span class="iconSlot" data-icon="tv"></span> Serviços de streaming</summary><div class="sectionBody">
     <hr>
-    <h3>📺 Serviços de streaming</h3>
+    <h3><span class="iconSlot" data-icon="tv"></span> Serviços de streaming</h3>
     <div id="serviceList"></div>
     <div class="row hidden" id="serviceTools">
-      <button id="serviceBack">⬅ Voltar</button>
-      <button id="serviceClose">✕ Fechar serviço</button>
+      <button id="serviceBack"><span class="iconSlot" data-icon="back"></span> Voltar</button>
+      <button id="serviceClose"><span class="iconSlot" data-icon="close"></span> Fechar serviço</button>
     </div>
     <p class="muted" id="serviceNote"></p>
     <p class="muted"><label>Navegador para abrir o serviço<br>
@@ -326,9 +362,9 @@
       No navegador, o celular fecha o serviço; pause e volume são no
       próprio navegador. Não é defeito da sua conta.</p>
 </div></details>
-<details class="section"><summary>▶️ YouTube dentro do programa</summary><div class="sectionBody">
+<details class="section"><summary><span class="iconSlot" data-icon="play"></span> YouTube dentro do programa</summary><div class="sectionBody">
     <hr>
-    <h3>▶️ YouTube dentro do programa</h3>
+    <h3><span class="iconSlot" data-icon="play"></span> YouTube dentro do programa</h3>
     <p class="muted" id="browseNow">Abra o YouTube aqui dentro, ache o vídeo ou a
       playlist e mande direto para uma aba/álbum, sem copiar link.</p>
     <div class="row">
@@ -338,13 +374,13 @@
       <select id="browseDest" title="Para onde vai o vídeo/playlist" style="flex:1"></select>
     </div>
     <div class="row">
-      <button id="browseAddVideo">➕ Adicionar vídeo atual</button>
-      <button id="browseAddPlaylist">➕ Adicionar playlist como álbum</button>
+      <button id="browseAddVideo"><span class="iconSlot" data-icon="plus"></span> Adicionar vídeo atual</button>
+      <button id="browseAddPlaylist"><span class="iconSlot" data-icon="plus"></span> Adicionar playlist como álbum</button>
     </div>
 </div></details>
-<details class="section"><summary>▶️ YouTube Premium e anúncios</summary><div class="sectionBody">
+<details class="section"><summary><span class="iconSlot" data-icon="play"></span> YouTube Premium e anúncios</summary><div class="sectionBody">
     <hr>
-    <h3>▶️ YouTube Premium e anúncios</h3>
+    <h3><span class="iconSlot" data-icon="play"></span> YouTube Premium e anúncios</h3>
     <p class="muted" id="ytStatus">Conferindo a conta do YouTube…</p>
     <div class="row">
       <button id="ytLogin" class="primary">Entrar no YouTube (Premium)</button>
@@ -357,27 +393,29 @@
       Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
       Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
 </div></details>
-<details class="section"><summary>🔄 Atualizações</summary><div class="sectionBody">
+<details class="section"><summary><span class="iconSlot" data-icon="update"></span> Atualizações</summary><div class="sectionBody">
     <hr>
-    <h3 id="updatesTitle">🔄 Atualizações</h3>
+    <h3 id="updatesTitle"><span class="iconSlot" data-icon="update"></span> Atualizações</h3>
     <p class="muted" id="updateStatus">Conferindo a versão…</p>
     <div class="row">
       <button id="updateCheck">Verificar atualizações</button>
-      <button id="updateDownload" class="primary hidden">⬇ Baixar atualização</button>
+      <button id="updateDownload" class="primary hidden"><span class="iconSlot" data-icon="download"></span> Baixar atualização</button>
       <button id="updateInstall" class="primary hidden">Instalar e reiniciar</button>
     </div>
+    <p class="muted hidden" id="updateFilePath"></p>
+    <div class="row"><button id="updateOpenFolder" class="hidden">Abrir a pasta do instalador</button></div>
     <p class="muted">Ao abrir, o programa confere sozinho se saiu versão nova.
       A atualização instala por cima e suas abas ficam salvas. Como o programa
       ainda não tem assinatura digital paga, o Windows pode pedir
       <b>Mais informações → Executar assim mesmo</b>.</p>
 </div></details>
-<details class="section" open id="remoteSection"><summary>📱 Controlar pelo celular</summary><div class="sectionBody">
+<details class="section" open id="remoteSection"><summary><span class="iconSlot" data-icon="phone"></span> Controlar pelo celular</summary><div class="sectionBody">
     <hr>
-    <h3>📱 Controlar pelo celular</h3>
+    <h3><span class="iconSlot" data-icon="phone"></span> Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>
     <img id="qr" alt="QR Code do controle pelo celular">
     <p id="remoteUrl" class="muted" style="text-align:center;word-break:break-all"></p>
-    <details class="section"><summary>❓ Celular não abre o controle?</summary><div class="sectionBody">
+    <details class="section"><summary><span class="iconSlot" data-icon="phone"></span> Celular não abre o controle?</summary><div class="sectionBody">
     <p class="muted"><b>Confira:</b> celular e PC na <b>mesma rede Wi-Fi</b>, Adorador aberto no PC e o endereço acima é o IP atual deste PC. Se o Wi-Fi da igreja isola os aparelhos uns dos outros (comum em rede de visitante), o celular não alcança o PC mesmo na mesma rede.</p>
     <p class="muted"><b>Contorno sem dados móveis — ponto de acesso do PC:</b></p>
     <ol class="muted">
@@ -395,11 +433,11 @@
     <p id="nextPlaying"></p>
   </div>
   <div class="controls">
-    <button data-cmd="prev" title="Anterior (Shift+←)">⏮</button>
-    <button data-seek="-10" title="Voltar 10s (←)">⏪ 10s</button>
-    <button data-cmd="toggle" class="primary" title="Play/Pause (Espaço)">⏯ Play/Pause</button>
-    <button data-seek="10" title="Avançar 10s (→)">10s ⏩</button>
-    <button data-cmd="next" title="Próximo (Shift+→)">⏭</button>
+    <button data-cmd="prev" class="iconOnly" title="Anterior (Shift+←)"><span class="iconSlot" data-icon="prev"></span></button>
+    <button data-seek="-10" title="Voltar 10s (←)"><span class="iconSlot" data-icon="seekBack"></span> 10s</button>
+    <button data-cmd="toggle" id="toggleBtn" class="primary" title="Play/Pause (Espaço)"><span class="iconSlot" data-icon="playPause"></span> Play/Pause</button>
+    <button data-seek="10" title="Avançar 10s (→)">10s <span class="iconSlot" data-icon="seekForward"></span></button>
+    <button data-cmd="next" class="iconOnly" title="Próximo (Shift+→)"><span class="iconSlot" data-icon="next"></span></button>
   </div>
   <div id="progressBox" class="hidden">
     <div class="volrow"><span class="muted" id="progressTime"></span>
@@ -407,11 +445,52 @@
   </div>
   <div id="volumeBox">
     <div class="volrow">
-      <button id="muteBtn" title="Silenciar / restaurar o som">🔊 Som</button>
+      <button id="muteBtn" title="Silenciar / restaurar o som"><span class="iconSlot" data-icon="volume"></span> Som</button>
       <input id="volume" type="range" min="0" max="100" value="100">
     </div>
   </div>
 </footer>
+</div>
+<div id="welcomeOverlay" class="overlay hidden" role="dialog" aria-label="Boas-vindas e teste pré-culto">
+  <div class="box">
+    <h3><span class="iconSlot" data-icon="flame"></span> <span id="welcomeTitle">Bem-vindo ao Adorador</span></h3>
+    <p class="muted" id="welcomeSubtitle">Confira rapidinho antes de começar — nada aqui trava o uso se algo falhar.</p>
+    <p id="welcomeUpdate" class="hidden"></p>
+    <div class="welcomeGrid">
+      <div>
+        <h4 style="margin:0 0 4px"><span class="iconSlot" data-icon="phone"></span> Celular como controle</h4>
+        <p class="muted" style="margin:0">Celular e PC na mesma rede Wi-Fi. Escaneie o QR Code:</p>
+        <img id="welcomeQr" alt="QR Code do controle pelo celular">
+        <p id="welcomeRemoteUrl" class="muted" style="text-align:center;word-break:break-all"></p>
+      </div>
+      <div>
+        <h4 style="margin:0 0 4px"><span class="iconSlot" data-icon="check"></span> <span id="preflightTitle">Teste pré-culto</span></h4>
+        <p class="muted" id="preflightSummary" style="margin:0">Toque em "Rodar testes" para conferir monitor, celular, internet e atualização. Projeção e som você confirma olhando/ouvindo.</p>
+        <ul class="preflightList" id="preflightList"></ul>
+        <div class="confirmRow hidden" id="testScreenConfirm">
+          <span class="muted">Viu a tela de teste no telão/TV?</span>
+          <button id="testScreenYes" class="primary"><span class="iconSlot" data-icon="check"></span> Vi no telão</button>
+          <button id="testScreenNo"><span class="iconSlot" data-icon="close"></span> Não vi</button>
+        </div>
+        <div class="confirmRow hidden" id="soundConfirm">
+          <span class="muted">Ouviu o som de teste?</span>
+          <button id="soundYes" class="primary"><span class="iconSlot" data-icon="volume"></span> Ouvi</button>
+          <button id="soundNo"><span class="iconSlot" data-icon="mute"></span> Não ouvi</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="runPreflightBtn" class="primary"><span class="iconSlot" data-icon="check"></span> Rodar testes</button>
+          <button id="testProjectionBtn"><span class="iconSlot" data-icon="projection"></span> Testar projeção</button>
+          <button id="testSoundBtn"><span class="iconSlot" data-icon="volume"></span> Testar som</button>
+        </div>
+      </div>
+    </div>
+    <p class="muted"><label><input type="checkbox" id="welcomeShowToggle"> Mostrar esta tela sempre ao abrir</label>
+      <span id="welcomeModeNote"></span></p>
+    <div class="actions">
+      <button id="welcomeCloseBtn" type="button">Fechar</button>
+      <button id="welcomeStartBtn" type="button" class="primary"><span class="iconSlot" data-icon="play"></span> Começar</button>
+    </div>
+  </div>
 </div>
 <div id="askDialog" class="overlay hidden">
   <div class="box">
@@ -431,14 +510,14 @@
     <p class="muted" id="choiceText"></p>
     <div class="actions">
       <button id="choiceCancel" type="button">Cancelar</button>
-      <button id="choiceQueue" type="button">⏭ Tocar em seguida</button>
-      <button id="choiceNow" type="button" class="primary">▶ Tocar agora</button>
+      <button id="choiceQueue" type="button"><span class="iconSlot" data-icon="queue"></span> Tocar em seguida</button>
+      <button id="choiceNow" type="button" class="primary"><span class="iconSlot" data-icon="play"></span> Tocar agora</button>
     </div>
   </div>
 </div>
 <div id="importDialog" class="overlay hidden">
   <div class="box" style="width:min(640px,94vw);max-height:92vh;overflow:auto">
-    <h3>📥 Importar configuração — escolha o que entra</h3>
+    <h3><span class="iconSlot" data-icon="download"></span> Importar configuração — escolha o que entra</h3>
     <p class="muted">Marque as abas e álbuns que quer importar. Nada seu é apagado:
       quando já existe algo com o mesmo nome, você escolhe manter o seu,
       importar como cópia ou substituir.</p>
@@ -452,6 +531,8 @@
   </div>
 </div>
 <script src="lib/themes.js"></script>
+<script src="lib/icons.js"></script>
+<script src="lib/preflight.js"></script>
 <script src="lib/import-config.js"></script>
 <script src="lib/shortcuts.js"></script>
 <script src="lib/groups.js"></script>

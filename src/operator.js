@@ -8,6 +8,19 @@ let queueOpen = false; // fila recolhida por padrão, abre no botão
 const expandedTabIds = new Set(); // abas expansíveis: álbuns abertos no menu lateral
 let browseState = null; // página atual do YouTube dentro do programa
 let playback = { mode: 'welcome', item: null, tabId: null, groupId: null, index: -1 };
+let remoteInfoCache = null; // QR/URL do celular (também na boas-vindas)
+let lastUpdateState = null;
+// Teste pré-culto: fatos do processo principal + confirmações visuais.
+let preflightFacts = null;
+let welcomeRefreshTimer = null;
+const preflightManual = {
+  testShown: false, testConfirmed: null, soundPlayed: false, soundConfirmed: null,
+};
+// Ícone do tema atual + texto (botões cujo rótulo muda em código).
+const iconLabel = (name, label) =>
+  window.AdoradorIcons.iconLabel(name, label, library && library.theme);
+const useMode = () => window.AdoradorPreflight.normalizeUseMode(
+  library && library.settings && library.settings.useMode);
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const activeTab = () => library.tabs.find((t) => t.id === activeTabId) || library.tabs[0];
@@ -78,13 +91,13 @@ function askText(title, initial = '', { multiline = false, allowEmpty = false } 
 
 // Diálogo de duas escolhas (tocar agora/em seguida; serviço no
 // navegador/dentro do programa).
-function askChoice({ title, text, nowLabel, queueLabel }) {
+function askChoice({ title, text, nowLabel, queueLabel, nowIcon = 'play', queueIcon = 'queue' }) {
   return new Promise((resolve) => {
     const dlg = $('#choiceDialog');
     $('#choiceTitle').textContent = title;
     $('#choiceText').textContent = text;
-    $('#choiceNow').textContent = nowLabel;
-    $('#choiceQueue').textContent = queueLabel;
+    $('#choiceNow').innerHTML = iconLabel(nowIcon, nowLabel);
+    $('#choiceQueue').innerHTML = iconLabel(queueIcon, queueLabel);
     dlg.classList.remove('hidden');
     const done = (value) => {
       $('#choiceNow').onclick = null;
@@ -105,8 +118,8 @@ function askPlayChoice(title) {
   return askChoice({
     title,
     text: 'Já tem algo tocando. "Tocar agora" substitui e encerra o anterior (a fila dele sai). "Tocar em seguida" coloca na fila.',
-    nowLabel: '▶ Tocar agora',
-    queueLabel: '⏭ Tocar em seguida',
+    nowLabel: 'Tocar agora',
+    queueLabel: 'Tocar em seguida',
   });
 }
 
@@ -116,11 +129,12 @@ function askServiceChoice(service) {
   const remembered = library.settings && library.settings.serviceOpenMode === 'embedded'
     ? ' Da última vez você abriu dentro do programa.' : '';
   return askChoice({
-    title: '📺 ' + service.name,
+    title: service.name,
     text: 'Abrir no navegador (recomendado para Prime Video e HBO Max): o serviço abre em tela cheia na TV no navegador do PC, que tem a proteção Widevine licenciada, e o vídeo toca. Pelo celular dá para fechar; pause e volume são no próprio navegador.\n\n' +
       'Abrir dentro do programa: o login fica salvo aqui e o celular espelha a tela, mas Prime/HBO podem recusar o vídeo (Widevine).' + remembered,
-    nowLabel: '🌐 Abrir no navegador (recomendado p/ Prime/HBO)',
+    nowLabel: 'Abrir no navegador (recomendado p/ Prime/HBO)',
     queueLabel: 'Abrir dentro do programa',
+    nowIcon: 'tv', queueIcon: 'projection',
   });
 }
 
@@ -214,19 +228,19 @@ function itemElement(entry, { showOrigin = false, reorder = false } = {}) {
     (playback.groupId || null) === (groupId || null) && playback.index === index;
   el.className = 'item' + (onAir ? ' onair' : '');
   el.innerHTML = `
-    ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : `<div style="width:96px;text-align:center;font-size:28px">${item.type === 'file' ? (item.kind === 'audio' ? '🎵' : '🎬') : '📖'}</div>`}
+    ${item.thumbnail ? `<img src="${item.thumbnail}" alt="">` : `<div style="width:96px;text-align:center;font-size:34px"><span class="iconSlot" data-icon="${item.type === 'file' ? (item.kind === 'audio' ? 'music' : 'film') : 'bible'}"></span></div>`}
     <div class="t"><b></b><small>${item.type === 'text' ? 'Texto' : item.type === 'file' ? (item.path ? (item.kind === 'audio' ? 'Música da pasta do PC' : 'Filme/vídeo da pasta do PC') : (item.kind === 'audio' ? 'Música deste PC' : 'Filme/vídeo deste PC')) : (item.duration || 'Vídeo do YouTube')}</small></div>
     ${showOrigin ? '<span class="origin"></span>' : ''}
     ${onAir ? '<span class="badge">NO AR</span>' : ''}
-    ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover">🗑</button>' : ''}
+    ${reorder && editMode ? '<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button><button data-a="del" title="Remover"><span class="iconSlot" data-icon="close"></span></button>' : ''}
     <button data-a="dots" title="Mais opções">⋯</button>
-    <button data-a="play" class="primary">▶ Projetar</button>`;
+    <button data-a="play" class="primary"><span class="iconSlot" data-icon="play"></span><span class="iconLabel">Projetar</span></button>`;
   el.querySelector('b').textContent = item.title;
   if (showOrigin) el.querySelector('.origin').textContent = entry.origin;
   el.querySelector('[data-a=play]').onclick = () => playEntry(entry);
   el.querySelector('[data-a=dots]').onclick = (e) => openMenu(e.currentTarget, [
-    ['▶ Tocar agora', () => window.adorador.command({ type: 'project', ...refOf(entry) })],
-    ['⏭ Tocar em seguida (fila)', () => queueEntry(entry)],
+    ['Tocar agora', () => window.adorador.command({ type: 'project', ...refOf(entry) })],
+    ['Tocar em seguida (fila)', () => queueEntry(entry)],
   ]);
   if (reorder && editMode) {
     el.querySelector('[data-a=del]').onclick = async () => {
@@ -274,9 +288,9 @@ function groupCard(tab, g, parentGroups) {
   const total = groupCount(g);
   const subCount = (g.groups || []).length;
   card.innerHTML = `
-    ${cover ? `<img src="${cover}" alt="">` : `<div class="cover">${g.kind === 'folder' ? '🗂️' : '💿'}</div>`}
+    ${cover ? `<img src="${cover}" alt="">` : `<div class="cover"><span class="iconSlot" data-icon="${g.kind === 'folder' ? 'folder' : 'music'}"></span></div>`}
     <button class="dots" data-a="dots" title="Opções do álbum">⋯</button>
-    <b></b><small>${total} item(ns)${subCount ? ` · ${subCount} sub-álbum(ns)` : ''}${g.kind === 'folder' ? ' · pasta do PC' : ''}${g.resume ? ' · ⏯ continua de onde parou' : ''} — toque para abrir</small>
+    <b></b><small>${total} item(ns)${subCount ? ` · ${subCount} sub-álbum(ns)` : ''}${g.kind === 'folder' ? ' · pasta do PC' : ''}${g.resume ? ' · continua de onde parou' : ''} — toque para abrir</small>
     ${editMode ? '<div class="tools"><button data-a="rename">✎ Renomear</button><button data-a="del">✕ Excluir</button></div>' : ''}`;
   card.querySelector('b').textContent = g.name;
   card.onclick = () => { activeGroupId = g.id; render(); };
@@ -300,27 +314,27 @@ function groupCard(tab, g, parentGroups) {
     };
     collect(g);
     const options = [
-      ['▶ Tocar álbum inteiro', async () => {
+      ['Tocar álbum inteiro', async () => {
         if (!refs.length) return status('Este álbum está vazio.');
         await window.adorador.command({ type: 'project', ...refs[0] });
         if (refs.length > 1) await window.adorador.command({ type: 'queue-add', items: refs.slice(1) });
         status(`▶ Tocando o álbum "${g.name}" inteiro.`);
       }],
-      ['⏭ Enfileirar álbum inteiro', async () => {
+      ['Enfileirar álbum inteiro', async () => {
         if (!refs.length) return status('Este álbum está vazio.');
         await window.adorador.command({ type: 'queue-add', items: refs });
         status(`⏭ Álbum "${g.name}" na fila (${refs.length} itens).`);
       }],
-      [g.kind === 'folder' ? '🔄 Atualizar pasta (relê os arquivos)' : '🔄 Atualizar álbum (vídeos novos)',
+      [g.kind === 'folder' ? 'Atualizar pasta (relê os arquivos)' : 'Atualizar álbum (vídeos novos)',
         () => updateAlbum(tab, g)],
-      [`⏯ Continuar de onde parei: ${g.resume ? 'ligado' : 'desligado'}`, async () => {
+      [`Continuar de onde parei: ${g.resume ? 'ligado' : 'desligado'}`, async () => {
         g.resume = !g.resume;
         await save(); render();
         status(g.resume
           ? `⏯ Álbum "${g.name}": vai continuar de onde parou em cada item.`
           : `Álbum "${g.name}": itens voltam a começar do início.`);
       }],
-      ['📂 Abrir álbum', () => { activeGroupId = g.id; render(); }],
+      ['Abrir álbum', () => { activeGroupId = g.id; render(); }],
     ];
     if (editMode) {
       options.push(
@@ -329,7 +343,7 @@ function groupCard(tab, g, parentGroups) {
           if (!name || !name.trim()) return;
           g.name = name.trim(); await save(); render();
         }],
-        ...(g.kind === 'folder' ? [] : [['🧹 Limpar álbum (apagar os itens)', async () => {
+        ...(g.kind === 'folder' ? [] : [['Limpar álbum (apagar os itens)', async () => {
           if (!g.items.length) return status('Este álbum já está vazio.');
           if (!confirm(`Apagar os ${g.items.length} itens do álbum "${g.name}"? O álbum continua existindo, vazio.`)) return;
           g.items = []; g.cover = '';
@@ -372,7 +386,7 @@ function render() {
     browserSel.value = (library.settings && library.settings.streamingBrowser) || 'auto';
   }
   $('#settingsBtn').classList.toggle('editing', editMode);
-  $('#settingsBtn').textContent = editMode ? '✔ Concluir edição' : '⚙ Configurações';
+  $('#settingsBtn').innerHTML = iconLabel(editMode ? 'check' : 'settings', editMode ? 'Concluir edição' : 'Configurações');
   $('#editTools').classList.toggle('hidden', !editMode);
   $('#settingsPanel').classList.toggle('hidden', !editMode);
 
@@ -382,7 +396,8 @@ function render() {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === activeTabId ? ' active' : '');
     const label = document.createElement('span');
-    label.textContent = tab.kind === 'bible' ? `📖 ${tab.name}` : `${tab.name} (${tabCount(tab)})`;
+    if (tab.kind === 'bible') label.innerHTML = iconLabel('bible', tab.name);
+    else label.textContent = `${tab.name} (${tabCount(tab)})`;
     el.appendChild(label);
     if ((tab.groups || []).length) {
       const expand = document.createElement('button');
@@ -461,7 +476,7 @@ function render() {
       albums.className = 'tabAlbums';
       for (const g of tab.groups) {
         const b = document.createElement('button');
-        b.textContent = `💿 ${g.name} (${groupCount(g)})`;
+        b.innerHTML = iconLabel('music', `${g.name} (${groupCount(g)})`);
         b.onclick = () => {
           $('#globalSearch').value = '';
           activeTabId = tab.id; activeGroupId = g.id; render();
@@ -493,15 +508,15 @@ function render() {
   if (group) {
     $('#crumbTitle').textContent =
       `${tab.name} › ${trail.map((g) => g.name).join(' › ')} (${groupCount(group)})`;
-    $('#backBtn').textContent = trail.length > 1 ? `⬅ ${trail[trail.length - 2].name}` : `⬅ ${tab.name}`;
+    $('#backBtn').innerHTML = iconLabel('back', trail.length > 1 ? trail[trail.length - 2].name : tab.name);
     // Interruptor visível dentro do álbum aberto (não só no menu ⋯).
     $('#resumeToggle').checked = !!group.resume;
   }
   $('#clearLoose').classList.toggle('hidden', !!group);
   $('#clearGroup').classList.toggle('hidden', !group || group.kind === 'folder');
   $('#updateGroup').classList.toggle('hidden', !group);
-  $('#updateGroup').textContent = group && group.kind === 'folder'
-    ? '🔄 Atualizar esta pasta' : '🔄 Atualizar este álbum';
+  $('#updateGroup').innerHTML = iconLabel('update',
+    group && group.kind === 'folder' ? 'Atualizar esta pasta' : 'Atualizar este álbum');
   $('#editHint').textContent = group && group.kind === 'folder'
     ? `Álbum da pasta "${group.folderPath}": os arquivos ficam na pasta do PC (nada é copiado). Adicione/apague arquivos lá e toque em "Atualizar esta pasta" — ou reabra a aba.`
     : group
@@ -522,7 +537,7 @@ function render() {
 
   if (globalQ) {
     const h = document.createElement('h3');
-    h.textContent = '🔎 Resultados em todas as abas';
+    h.innerHTML = iconLabel('search', 'Resultados em todas as abas');
     box.appendChild(h);
     renderItems(box, /^\d+$/.test(globalQ) ? filterEntries(allEntries(), globalQ) : sorted(filterEntries(allEntries(), globalQ)), { showOrigin: true });
   } else if (group) {
@@ -555,20 +570,27 @@ function render() {
   if (typeof playback.volume === 'number' && document.activeElement !== $('#volume')) {
     $('#volume').value = playback.volume;
   }
-  $('#muteBtn').textContent = playback.muted ? '🔇 Mudo' : '🔊 Som';
+  $('#muteBtn').innerHTML = iconLabel(playback.muted ? 'mute' : 'volume', playback.muted ? 'Mudo' : 'Som');
+  $('#toggleBtn').innerHTML = iconLabel(
+    playback.mode === 'item' && playback.playing ? 'pause' : 'play',
+    playback.mode === 'item' && playback.playing ? 'Pausar' : 'Tocar');
   $('#muteBtn').title = playback.muted ? 'Restaurar o som' : 'Silenciar';
-  $('#nowPlaying').textContent =
-    playback.mode === 'item' && playback.item ? `▶ ${playback.item.title}` :
-    playback.mode === 'bible' && playback.bible ? `📖 ${playback.bible.reference}` :
-    playback.mode === 'black' ? '⬛ Tela preta' :
-    playback.mode === 'screen' && playback.screen ? `🖼️ ${playback.screen.name}` :
-    playback.mode === 'service' && playback.service ? `📺 ${playback.service.name} na TV/projeção` : 'Tela de boas-vindas';
+  $('#nowPlaying').innerHTML =
+    playback.mode === 'item' && playback.item ? iconLabel('play', playback.item.title) :
+    playback.mode === 'bible' && playback.bible ? iconLabel('bible', playback.bible.reference) :
+    playback.mode === 'black' ? iconLabel('black', 'Tela preta') :
+    playback.mode === 'test' ? iconLabel('check', 'Tela de teste do pré-culto') :
+    playback.mode === 'screen' && playback.screen ? iconLabel('welcome', playback.screen.name) :
+    playback.mode === 'service' && playback.service ? iconLabel('tv', `${playback.service.name} na TV/projeção`)
+      : iconLabel('welcome', 'Tela de boas-vindas');
   $('#nextPlaying').textContent = playback.next
     ? `A seguir na fila: ${playback.next.title}` : '';
   const projectionOpen = !!playback.projectionOpen;
-  $('#projectionBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
-  $('#projectionCloseBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
-  $('#controlProjectionBtn').textContent = projectionOpen ? '✕ Fechar projeção' : '🖥️ Abrir projeção';
+  const projHtml = iconLabel(projectionOpen ? 'close' : 'projection',
+    projectionOpen ? 'Fechar projeção' : 'Abrir projeção');
+  $('#projectionBtn').innerHTML = projHtml;
+  $('#projectionCloseBtn').innerHTML = projHtml;
+  $('#controlProjectionBtn').innerHTML = projHtml;
   $('#serviceNote').textContent =
     playback.mode === 'service' && playback.service && playback.service.note
       ? playback.service.note : '';
@@ -576,7 +598,7 @@ function render() {
   renderProgress(playback.position || 0, playback.duration || progressDuration);
 
   const queue = playback.queue || [];
-  $('#queueTitle').textContent = `⏭ Fila de reprodução${queue.length ? ` (${queue.length})` : ''}`;
+  $('#queueTitle').innerHTML = iconLabel('queue', `Fila de reprodução${queue.length ? ` (${queue.length})` : ''}`);
   $('#queueArrow').textContent = queueOpen ? '▾' : '▸';
   $('#queueBody').classList.toggle('hidden', !queueOpen);
   const qbox = $('#queueList');
@@ -618,6 +640,15 @@ function render() {
   renderScreens();
   renderServices();
   renderBrowseDest();
+  // Modo Culto/Pessoal e boas-vindas ao abrir (Configurações do uso).
+  document.querySelectorAll('input[name="useMode"]').forEach((r) => {
+    r.checked = r.value === useMode();
+  });
+  $('#showWelcomeToggle').checked =
+    window.AdoradorPreflight.shouldShowWelcome(library.settings);
+  $('#welcomeShowToggle').checked = $('#showWelcomeToggle').checked;
+  // Ícones reagem ao tema (forma/cor por família) em toda a tela.
+  window.AdoradorIcons.applyIcons(document, theme);
 }
 
 
@@ -629,7 +660,7 @@ function renderScreens() {
     const row = document.createElement('div');
     row.className = 'queueItem';
     const label = document.createElement('span');
-    label.textContent = (screen.media ? (screen.media.kind === 'video' ? '🎬 ' : '🖼️ ') : '🔥 ') + screen.name;
+    label.innerHTML = iconLabel(screen.media ? (screen.media.kind === 'video' ? 'film' : 'image') : 'flame', screen.name);
     const show = document.createElement('button');
     show.className = 'primary';
     show.textContent = 'Projetar';
@@ -723,7 +754,7 @@ function renderServices() {
     row.className = 'serviceRow';
     const open = document.createElement('button');
     open.className = 'open';
-    open.textContent = '📺 ' + service.name;
+    open.innerHTML = iconLabel('tv', service.name);
     open.title = 'Abrir na TV/projeção';
     open.onclick = async () => {
       const choice = await askServiceChoice(service);
@@ -815,12 +846,13 @@ function renderYoutubeStatus(s) {
 
 function renderUpdateStatus(s) {
   if (!s) return;
+  lastUpdateState = s;
   const box = $('#updateStatus');
   const dl = $('#updateDownload');
   const inst = $('#updateInstall');
   dl.classList.toggle('hidden', s.state !== 'available');
   inst.classList.toggle('hidden', s.state !== 'downloaded');
-  if (s.state === 'available') dl.textContent = `⬇ Baixar a v${s.version}`;
+  if (s.state === 'available') dl.innerHTML = iconLabel('download', `Baixar a v${s.version}`);
   if (s.state === 'downloading') {
     box.textContent = `Baixando a v${s.version}… ${s.percent || 0}%`;
   } else if (s.message) {
@@ -828,17 +860,33 @@ function renderUpdateStatus(s) {
   } else {
     box.textContent = `Versão atual: v${s.current}. Ao abrir, o programa confere se saiu versão nova.`;
   }
+  // Caminho manual do instalador (se o Windows barrar a abertura
+  // automática, a pessoa sabe onde ele está) + abrir a pasta.
+  const filePath = s.file || s.path || '';
+  const pathBox = $('#updateFilePath');
+  pathBox.classList.toggle('hidden', !filePath);
+  if (filePath) pathBox.textContent = 'Instalador baixado em: ' + filePath;
+  $('#updateOpenFolder').classList.toggle('hidden', !filePath);
+  // Aviso também na tela de boas-vindas.
+  const welcomeUpdate = $('#welcomeUpdate');
+  const welcomeShow = ['available', 'downloaded'].includes(s.state);
+  welcomeUpdate.classList.toggle('hidden', !welcomeShow);
+  if (welcomeShow) {
+    welcomeUpdate.innerHTML = iconLabel('update', s.state === 'available'
+      ? `Tem versão nova do Adorador: v${s.version}. Melhor atualizar depois do culto, pelo aviso no topo da tela.`
+      : `A v${s.version} já está baixada. Instale depois do culto, pelo aviso no topo da tela.`);
+  }
   // Banner acionável no topo: baixar/instalar ali mesmo, nada escondido.
   const banner = $('#updateBanner');
   const showBanner = ['available', 'downloading', 'downloaded'].includes(s.state);
   banner.classList.toggle('hidden', !showBanner);
   if (showBanner) {
-    $('#updateBannerText').textContent = s.state === 'available'
-      ? `🔄 Tem versão nova do Adorador: v${s.version}. Suas abas ficam salvas.`
-      : s.state === 'downloading' ? `⬇ Baixando a v${s.version}… ${s.percent || 0}%`
-      : `✅ v${s.version} baixada. Pronta para instalar.`;
+    $('#updateBannerText').innerHTML = s.state === 'available'
+      ? iconLabel('update', `Tem versão nova do Adorador: v${s.version}. Suas abas ficam salvas.`)
+      : s.state === 'downloading' ? iconLabel('download', `Baixando a v${s.version}… ${s.percent || 0}%`)
+      : iconLabel('check', `v${s.version} baixada. Pronta para instalar.`);
     $('#updateBannerDownload').classList.toggle('hidden', s.state !== 'available');
-    $('#updateBannerDownload').textContent = `⬇ Baixar a v${s.version} agora`;
+    $('#updateBannerDownload').innerHTML = iconLabel('download', `Baixar a v${s.version} agora`);
     $('#updateBannerInstall').classList.toggle('hidden', s.state !== 'downloaded');
   }
 }
@@ -875,8 +923,96 @@ async function init() {
   playback = await window.adorador.getPlayback();
   render();
   const info = await window.adorador.remoteInfo();
-  if (info && info.qr) { $('#qr').src = info.qr; $('#remoteUrl').textContent = info.url; }
-  else $('#remoteUrl').textContent = 'Controle pelo celular indisponível: ' + ((info && info.error) || 'erro desconhecido');
+  remoteInfoCache = info;
+  if (info && info.qr) {
+    $('#qr').src = info.qr; $('#remoteUrl').textContent = info.url;
+    $('#welcomeQr').src = info.qr; $('#welcomeRemoteUrl').textContent = info.url;
+  } else {
+    const msg = 'Controle pelo celular indisponível: ' + ((info && info.error) || 'erro desconhecido');
+    $('#remoteUrl').textContent = msg;
+    $('#welcomeRemoteUrl').textContent = msg;
+  }
+  render();
+  // Tela de boas-vindas ao abrir (opção em Configurações do uso).
+  if (window.AdoradorPreflight.shouldShowWelcome(library.settings)) openWelcome();
+}
+
+// ---- Boas-vindas + teste pré-culto ----
+function renderPreflight() {
+  const facts = preflightFacts || {};
+  const results = window.AdoradorPreflight.evaluatePreflight({
+    displays: facts.displays || {},
+    testScreen: { shown: preflightManual.testShown, confirmed: preflightManual.testConfirmed },
+    sound: { played: preflightManual.soundPlayed, confirmed: preflightManual.soundConfirmed },
+    phone: {
+      lastSeenAt: facts.phone ? facts.phone.lastSeenAt : 0,
+      now: Date.now(),
+      remoteError: facts.phone ? facts.phone.remoteError : '',
+    },
+    internet: facts.internet || { checked: false, ok: false },
+    update: lastUpdateState || facts.update || {},
+  });
+  const statusIcon = { pass: 'check', fail: 'close', warn: 'warning', pending: 'clock' };
+  const statusText = { pass: 'Passou', fail: 'Falhou', warn: 'Atenção', pending: 'Falta confirmar' };
+  const list = $('#preflightList');
+  list.innerHTML = '';
+  for (const r of results) {
+    const li = document.createElement('li');
+    li.className = 'preflightItem ' + r.status;
+    li.innerHTML = `<span class="st"><span class="iconSlot" data-icon="${statusIcon[r.status]}"></span></span>` +
+      '<span><b></b><small class="detail"></small><small class="hint"></small></span>';
+    li.querySelector('b').textContent = `${r.label} — ${statusText[r.status]}`;
+    li.querySelector('.detail').textContent = r.detail;
+    li.querySelector('.hint').textContent = r.hint;
+    list.appendChild(li);
+  }
+  $('#preflightSummary').textContent =
+    window.AdoradorPreflight.preflightSummary(results).text;
+  $('#testScreenConfirm').classList.toggle('hidden', !preflightManual.testShown);
+  $('#soundConfirm').classList.toggle('hidden', !preflightManual.soundPlayed);
+  window.AdoradorIcons.applyIcons(document, library && library.theme);
+}
+
+async function refreshPreflightFacts(run) {
+  try {
+    preflightFacts = run
+      ? await window.adorador.runPreflight()
+      : await window.adorador.preflightStatus();
+  } catch { /* sem fatos novos: mantém o checklist como está */ }
+  renderPreflight();
+}
+
+function openWelcome() {
+  const culto = useMode() === 'culto';
+  $('#welcomeTitle').textContent = culto ? 'Bem-vindo — vamos preparar o culto' : 'Bem-vindo ao Adorador';
+  $('#welcomeSubtitle').textContent = culto
+    ? 'Modo Culto: confira projeção, som, celular e internet antes de começar. Nada aqui trava o uso se algo falhar.'
+    : 'Modo Pessoal: conecte o celular pelo QR Code e, se quiser, rode o teste. Nada aqui trava o uso.';
+  $('#preflightTitle').textContent = culto ? 'Teste pré-culto' : 'Teste rápido';
+  $('#welcomeModeNote').textContent = culto
+    ? ' (modo Culto — dá para trocar em Configurações do uso)'
+    : ' (modo Pessoal — dá para trocar em Configurações do uso)';
+  $('#welcomeShowToggle').checked =
+    window.AdoradorPreflight.shouldShowWelcome(library.settings);
+  if (lastUpdateState) renderUpdateStatus(lastUpdateState);
+  $('#welcomeOverlay').classList.remove('hidden');
+  renderPreflight();
+  refreshPreflightFacts(false);
+  clearInterval(welcomeRefreshTimer);
+  welcomeRefreshTimer = setInterval(() => {
+    if (!$('#welcomeOverlay').classList.contains('hidden')) refreshPreflightFacts(false);
+  }, 3000);
+}
+
+function closeWelcome(start) {
+  clearInterval(welcomeRefreshTimer);
+  $('#welcomeOverlay').classList.add('hidden');
+  // Começar no modo Culto abre a projeção nas boas-vindas. Se a tela
+  // de teste estava no telão, volta para as boas-vindas nos dois modos.
+  if ((start && useMode() === 'culto') ||
+      (playback.mode === 'test' && playback.projectionOpen)) {
+    window.adorador.command({ type: 'welcome' });
+  }
 }
 
 $('#search').addEventListener('input', render);
@@ -934,20 +1070,88 @@ $('#resumeToggle').onchange = async (e) => {
 // Atalhos de teclado do operador (não atrapalham digitação).
 document.addEventListener('keydown', (e) => {
   if (!$('#askDialog').classList.contains('hidden') ||
-      !$('#choiceDialog').classList.contains('hidden')) return;
+      !$('#choiceDialog').classList.contains('hidden') ||
+      !$('#welcomeOverlay').classList.contains('hidden')) return;
   const cmd = window.AdoradorShortcuts.shortcutForEvent(e);
   if (!cmd) return;
   e.preventDefault();
   if (cmd.type === 'queue-toggle') { queueOpen = !queueOpen; render(); return; }
   window.adorador.command(cmd);
 });
+$('#welcomeBtn').onclick = openWelcome;
+$('#openWelcomeBtn').onclick = openWelcome;
+$('#welcomeCloseBtn').onclick = () => closeWelcome(false);
+$('#welcomeStartBtn').onclick = () => closeWelcome(true);
+$('#runPreflightBtn').onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const original = btn.innerHTML;
+  btn.innerHTML = iconLabel('clock', 'Rodando os testes…');
+  await refreshPreflightFacts(true);
+  btn.disabled = false;
+  btn.innerHTML = original;
+  window.AdoradorIcons.applyIcons(document, library && library.theme);
+};
+$('#testProjectionBtn').onclick = async () => {
+  await window.adorador.command({ type: 'preflight-test-screen' });
+  preflightManual.testShown = true;
+  preflightManual.testConfirmed = null;
+  status('Tela de teste projetada: olhe o telão/TV e confirme na tela de boas-vindas.');
+  await refreshPreflightFacts(false);
+};
+$('#testScreenYes').onclick = () => { preflightManual.testConfirmed = true; renderPreflight(); };
+$('#testScreenNo').onclick = () => { preflightManual.testConfirmed = false; renderPreflight(); };
+$('#testSoundBtn').onclick = () => {
+  // Tom curto pela saída de som deste PC (a mesma da projeção).
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 660;
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.9);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.95);
+    osc.onended = () => ctx.close().catch(() => {});
+  } catch { /* sem áudio neste PC: a confirmação "Não ouvi" orienta */ }
+  preflightManual.soundPlayed = true;
+  preflightManual.soundConfirmed = null;
+  renderPreflight();
+};
+$('#soundYes').onclick = () => { preflightManual.soundConfirmed = true; renderPreflight(); };
+$('#soundNo').onclick = () => { preflightManual.soundConfirmed = false; renderPreflight(); };
+// Modo Culto/Pessoal e mostrar boas-vindas: salva e vale no celular.
+document.querySelectorAll('input[name="useMode"]').forEach((r) => {
+  r.onchange = async () => {
+    if (!r.checked) return;
+    library.settings.useMode = r.value;
+    await window.adorador.command({ type: 'use-mode', mode: r.value });
+    status(r.value === 'culto'
+      ? 'Modo Culto: boas-vindas com teste pré-culto ao abrir.'
+      : 'Modo Pessoal: boas-vindas opcional; nada foi apagado.');
+    render();
+  };
+});
+const setShowWelcome = async (show) => {
+  library.settings.showWelcomeOnStart = show;
+  await window.adorador.command({ type: 'welcome-pref', show });
+  render();
+};
+$('#showWelcomeToggle').onchange = (e) => setShowWelcome(e.target.checked);
+$('#welcomeShowToggle').onchange = (e) => setShowWelcome(e.target.checked);
+$('#updateOpenFolder').onclick = () => window.adorador.openUpdateFolder();
 $('#updateBannerDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
 $('#updateBannerInstall').onclick = () => $('#updateInstall').click();
 $('#updateCheck').onclick = async () => renderUpdateStatus(await window.adorador.checkUpdates());
 $('#updateDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
 $('#updateInstall').onclick = async () => {
   if (!confirm('Instalar a atualização agora? O Adorador fecha, o instalador abre por cima e suas abas ficam salvas.')) return;
-  await window.adorador.installUpdate();
+  // Se o Windows barrar, o programa NÃO fecha e a mensagem amigável
+  // com o caminho manual do instalador aparece aqui e em Atualizações.
+  renderUpdateStatus(await window.adorador.installUpdate());
 };
 $('#ytLogin').onclick = () => window.adorador.youtubeLogin();
 $('#ytLogout').onclick = async () => {
@@ -1361,6 +1565,8 @@ window.adorador.onLibrary((lib) => {
     sortMode: lib.settings.sortMode,
     streamingBrowser: lib.settings.streamingBrowser,
     serviceOpenMode: lib.settings.serviceOpenMode,
+    useMode: lib.settings.useMode,
+    showWelcomeOnStart: lib.settings.showWelcomeOnStart,
   };
   if (lib.theme) library.theme = lib.theme;
   $('#sortMode').value = sortMode();

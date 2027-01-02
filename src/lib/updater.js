@@ -61,4 +61,70 @@ function newerRelease(currentVersion, json) {
   return compareVersions(rel.version, currentVersion) > 0 ? rel : null;
 }
 
-module.exports = { REPO, LATEST_URL, parseVersion, compareVersions, parseRelease, newerRelease };
+/**
+ * Mensagem amigável quando nem spawn nem shell.openPath abrem o
+ * instalador. Nunca devolve o erro cru (o "spawn EACCES" da v0.10.0
+ * assustava e não dizia o que fazer): explica e dá o caminho manual.
+ */
+function friendlyInstallError(file) {
+  return 'O Windows não deixou o Adorador abrir o instalador sozinho. ' +
+    'Nada se perdeu: abra o instalador manualmente neste caminho: ' + file +
+    ' — se o Windows pedir, toque em "Mais informações" e depois em ' +
+    '"Executar assim mesmo". Suas abas ficam salvas.';
+}
+
+/**
+ * Abre o instalador baixado e só fecha o programa se ele realmente
+ * abriu. Dependências injetáveis para testar fora do Electron:
+ *  - spawnFn(file) -> child (EventEmitter com 'error'/'spawn', unref())
+ *  - openPathFn(file) -> Promise<string> ('' = sucesso, como o
+ *    shell.openPath do Electron; texto = motivo da falha)
+ *  - quitFn() fecha o programa (só chamado em sucesso)
+ *  - timeoutMs: se o spawn não der erro nem confirmar nesse tempo,
+ *    considera que abriu (processo destacado sem erro = rodando).
+ * Devolve { ok, via: 'spawn'|'openPath'|null, file, message }.
+ */
+async function launchInstaller({ file, spawnFn, openPathFn, quitFn, timeoutMs = 2500 }) {
+  const tryOpenPath = async () => {
+    try {
+      const result = await openPathFn(file);
+      return result === '' || result == null; // openPath: '' é sucesso
+    } catch {
+      return false;
+    }
+  };
+
+  let openedVia = null;
+  try {
+    const child = spawnFn(file);
+    openedVia = await new Promise((resolve) => {
+      let settled = false;
+      const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+      const timer = setTimeout(() => done('spawn'), timeoutMs);
+      if (timer.unref) timer.unref();
+      child.once('error', () => { clearTimeout(timer); done(null); });
+      child.once('spawn', () => { clearTimeout(timer); done('spawn'); });
+      if (child.unref) child.unref();
+    });
+  } catch {
+    openedVia = null; // spawn lançou na hora: cai para o plano B
+  }
+
+  if (!openedVia && await tryOpenPath()) openedVia = 'openPath';
+
+  if (!openedVia) {
+    return { ok: false, via: null, file, message: friendlyInstallError(file) };
+  }
+  if (quitFn) quitFn();
+  return {
+    ok: true, via: openedVia, file,
+    message: 'Instalador aberto. O Adorador vai fechar para a atualização ' +
+      'entrar; suas abas ficam salvas. Se o Windows pedir, toque em ' +
+      '"Mais informações" e depois em "Executar assim mesmo".',
+  };
+}
+
+module.exports = {
+  REPO, LATEST_URL, parseVersion, compareVersions, parseRelease, newerRelease,
+  friendlyInstallError, launchInstaller,
+};

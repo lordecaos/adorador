@@ -16,6 +16,7 @@ const updaterLib = require('./lib/updater');
 const themesLib = require('./lib/themes');
 const browserLib = require('./lib/browser');
 const backupLib = require('./lib/backup');
+const preflightLib = require('./lib/preflight');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -31,6 +32,7 @@ let browseState = null; // { url, title, videoId, playlistId } da página atual
 let projectionFallback = false; // projeção mostrando a página do vídeo (plano B)
 let externalBrowser = null; // { proc, name, controllable } serviço no navegador do PC
 let remoteInfo = null;
+let lastPhoneAccess = null; // { at, ip, kind } último acesso do celular ao controle
 
 // Sessão persistente própria do YouTube: a janela de projeção e a janela de
 // login usam a MESMA sessão, então entrar numa conta com Premium na janela de
@@ -144,6 +146,10 @@ function defaultLibrary() {
       adblock: true, volume: 100, muted: false, sortMode: 'auto',
       streamingBrowser: 'auto', // auto|chrome|edge|brave|system
       serviceOpenMode: 'browser', // browser (recomendado) | embedded
+      // Modo de uso: padrão 'culto' (uso da igreja; quem já usa está
+      // nele). 'pessoal' não apaga nada, só muda o destaque inicial.
+      useMode: 'culto', // culto | pessoal
+      showWelcomeOnStart: true, // tela de boas-vindas + teste ao abrir
     },
     // Abas padrão (pedido do Lucas): Bíblia primeiro, depois os cultos.
     tabs: [
@@ -214,8 +220,10 @@ function loadLibrary() {
       raw.settings = {
         adblock: true, volume: 100, muted: false, sortMode: 'auto',
         streamingBrowser: 'auto', serviceOpenMode: 'browser',
+        useMode: 'culto', showWelcomeOnStart: true,
         ...(raw.settings || {}),
       };
+      Object.assign(raw.settings, preflightLib.normalizeUseSettings(raw.settings));
       return ensureServices(ensureScreens(ensureBibleTab(raw)));
     }
   } catch { /* primeira vez */ }
@@ -792,6 +800,38 @@ function handleCommand(cmd) {
     }
     return setPlayback({});
   }
+  // Modo Culto x Pessoal e boas-vindas ao abrir: valem PC e celular,
+  // ficam salvos e não apagam nada (só mudam o destaque inicial).
+  if (type === 'use-mode') {
+    library.settings = {
+      ...(library.settings || {}),
+      useMode: preflightLib.normalizeUseMode(cmd.mode),
+    };
+    saveLibrary();
+    send('library', library);
+    return setPlayback({});
+  }
+  if (type === 'welcome-pref') {
+    library.settings = {
+      ...(library.settings || {}),
+      showWelcomeOnStart: cmd.show !== false,
+    };
+    saveLibrary();
+    send('library', library);
+    return setPlayback({});
+  }
+  // Tela de teste do pré-culto: imagem bem identificável na projeção,
+  // sem depender de internet/YouTube. Quem confirma "vi/não vi" é o
+  // operador na tela de boas-vindas.
+  if (type === 'preflight-test-screen') {
+    closeService();
+    if (!projectionWin || projectionWin.isDestroyed()) createProjection();
+    else if (projectionFallback) loadProjectionPage();
+    playback.projectionOpen = true;
+    return setPlayback({
+      mode: 'test', item: null, bible: null, screen: null, playing: false,
+    });
+  }
   if (type === 'update-check') { checkForUpdates(true); return playback; }
   if (type === 'service-close') {
     closeService();
@@ -1038,6 +1078,7 @@ function sanitizeConfig(data) {
       streamingBrowser: ['auto', 'chrome', 'edge', 'brave', 'system'].includes(data.settings && data.settings.streamingBrowser)
         ? data.settings.streamingBrowser : 'auto',
       serviceOpenMode: data.settings && data.settings.serviceOpenMode === 'embedded' ? 'embedded' : 'browser',
+      ...preflightLib.normalizeUseSettings(data.settings),
     },
     tabs,
     screens,
@@ -1052,7 +1093,7 @@ function sanitizeConfig(data) {
 // Ao abrir (e no botão "Verificar atualizações"), confere a release mais
 // nova; se houver, avisa no operador, baixa o instalador com progresso e
 // roda o instalador por cima. Abas/dados ficam na pasta do usuário.
-let updateState = { state: 'idle', current: app.getVersion(), version: '', percent: 0, message: '' };
+let updateState = { state: 'idle', current: app.getVersion(), version: '', percent: 0, message: '', file: '', path: '' };
 let updateRelease = null;
 let updateFile = '';
 
@@ -1065,7 +1106,11 @@ function sendUpdate() {
 function setUpdate(patch) { updateState = { ...updateState, ...patch }; return sendUpdate(); }
 
 async function checkForUpdates(manual) {
-  if (updateState.state === 'downloading') return updateState;
+  // Já baixada/instalando: conferir de novo não pode apagar esse estado
+  // (o botão Instalar sumia e o caminho do instalador se perdia).
+  if (['downloading', 'downloaded', 'installing'].includes(updateState.state)) {
+    return updateState;
+  }
   setUpdate({ state: 'checking', percent: 0, message: 'Procurando atualização…' });
   try {
     const res = await fetch(updaterLib.LATEST_URL, {
@@ -1123,27 +1168,115 @@ async function downloadUpdate() {
     if (total && received < total) throw new Error('download incompleto');
     updateFile = dest;
     return setUpdate({
-      state: 'downloaded', percent: 100,
+      state: 'downloaded', percent: 100, file: dest, path: dest,
       message: `v${updateRelease.version} baixada. Toque em "Instalar e reiniciar" — suas abas ficam salvas.`,
     });
   } catch (e) {
     try { fs.unlinkSync(dest); } catch (_) { /* arquivo parcial */ }
-    return setUpdate({ state: 'error', message: 'O download falhou. Confira a internet e tente de novo.' });
+    updateFile = '';
+    return setUpdate({
+      state: 'error', file: '', path: '',
+      message: 'O download falhou. Confira a internet e tente de novo.',
+    });
   }
 }
 
-function installUpdate() {
+async function installUpdate() {
   if (!updateFile || !fs.existsSync(updateFile)) {
-    return setUpdate({ state: 'error', message: 'Instalador não encontrado. Baixe de novo.' });
+    return setUpdate({
+      state: 'error', file: updateFile || '', path: updateFile || '',
+      message: 'Instalador não encontrado. Baixe a atualização de novo.',
+    });
   }
   // Roda o instalador por cima e fecha o programa para ele poder trocar
-  // os arquivos. Sem assinatura digital, o Windows pode pedir
-  // "Mais informações → Executar assim mesmo".
+  // os arquivos — mas SÓ fecha se o instalador realmente abriu. Na
+  // v0.10.0 o spawn falhou com EACCES (instalador em AppData) e o erro
+  // cru foi para a tela; agora: spawn com tratamento de erro, plano B
+  // shell.openPath e, se os dois falharem, mensagem amigável com o
+  // caminho manual do instalador (lib/updater.js launchInstaller).
+  setUpdate({
+    state: 'installing', file: updateFile, path: updateFile,
+    message: 'Abrindo o instalador da atualização…',
+  });
   const { spawn } = require('child_process');
-  const child = spawn(updateFile, [], { detached: true, stdio: 'ignore' });
-  child.unref();
-  setTimeout(() => app.quit(), 600);
-  return updateState;
+  const result = await updaterLib.launchInstaller({
+    file: updateFile,
+    spawnFn: (file) => spawn(file, [], { detached: true, stdio: 'ignore' }),
+    openPathFn: (file) => shell.openPath(file),
+    // Fecha só em sucesso (launchInstaller garante), com um respiro
+    // para o instalador assumir a tela.
+    quitFn: () => setTimeout(() => app.quit(), 600),
+  });
+  if (!result.ok) {
+    // Volta para "baixada": o botão Instalar continua disponível e o
+    // caminho manual fica na tela. Nada de erro cru.
+    return setUpdate({
+      state: 'downloaded', percent: 100,
+      file: updateFile, path: updateFile, message: result.message,
+    });
+  }
+  return setUpdate({ state: 'installing', message: result.message });
+}
+
+// ---- Teste pré-culto (tela de boas-vindas) ----
+// Fatos coletados aqui; quem julga passa/falha/pendente é
+// lib/preflight.js (lógica pura, testada no smoke).
+function displaysInfo() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  const all = screen.getAllDisplays();
+  return {
+    count: all.length,
+    secondary: all.some((d) => d.id !== primaryId),
+    projectionOpen: !!(projectionWin && !projectionWin.isDestroyed()),
+    list: all.map((d) => ({
+      primary: d.id === primaryId,
+      width: d.bounds.width, height: d.bounds.height,
+    })),
+  };
+}
+
+function preflightSnapshot(internet) {
+  return {
+    displays: displaysInfo(),
+    phone: {
+      lastSeenAt: lastPhoneAccess ? lastPhoneAccess.at : 0,
+      ip: lastPhoneAccess ? lastPhoneAccess.ip : '',
+      remoteError: remoteInfo && remoteInfo.error ? String(remoteInfo.error) : '',
+      remoteUrl: remoteInfo && !remoteInfo.error ? remoteInfo.url : '',
+    },
+    internet: internet || { checked: false, ok: false },
+    update: updateState,
+    useMode: preflightLib.normalizeUseMode(library && library.settings && library.settings.useMode),
+    showWelcomeOnStart: preflightLib.shouldShowWelcome(library && library.settings),
+    now: Date.now(),
+  };
+}
+
+// Internet/YouTube: pedido leve com prazo curto, sem travar a tela.
+async function checkInternet() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch('https://www.youtube.com/generate_204', {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Adorador/' + app.getVersion() },
+    });
+    return { checked: true, ok: res.status === 204 || res.ok };
+  } catch {
+    return { checked: true, ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runPreflight() {
+  const internet = await checkInternet();
+  // Atualização: confere de novo, mas sem atropelar download pronto
+  // (baixada/instalando continua valendo) nem download em andamento.
+  if (['idle', 'none', 'error'].includes(updateState.state)) {
+    await checkForUpdates(true);
+  }
+  return preflightSnapshot(internet);
 }
 
 app.whenReady().then(async () => {
@@ -1169,6 +1302,7 @@ app.whenReady().then(async () => {
       filesDir: filesDir(),
       folderRoots,
       serviceScreen,
+      onRemoteAccess: (info) => { lastPhoneAccess = info; },
       getState: () => {
         refreshFolderGroups(); // pasta-fonte reflete no celular (throttle 15s)
         const slim = (items) => items.map((i) => ({ title: i.title, type: i.type, kind: i.kind || '', thumbnail: i.thumbnail || '' }));
@@ -1188,6 +1322,9 @@ app.whenReady().then(async () => {
           streamingBrowser: (library.settings && library.settings.streamingBrowser) || 'auto',
           serviceOpenMode: (library.settings && library.settings.serviceOpenMode) || 'browser',
           update: updateState,
+          useMode: preflightLib.normalizeUseMode(library.settings && library.settings.useMode),
+          showWelcomeOnStart: preflightLib.shouldShowWelcome(library.settings),
+          phoneLastSeenAt: lastPhoneAccess ? lastPhoneAccess.at : 0,
           sortMode: (library.settings && library.settings.sortMode) || 'auto',
           screens: (library.screens || []).map((s) => ({ id: s.id, name: s.name })),
           services: (library.services || []).map((sv) => ({ id: sv.id, name: sv.name })),
@@ -1239,12 +1376,14 @@ app.whenReady().then(async () => {
     const theme = themesLib.normalizeTheme(library && library.theme);
     const streamingBrowser = library && library.settings && library.settings.streamingBrowser;
     const serviceOpenMode = library && library.settings && library.settings.serviceOpenMode;
+    const useSettings = preflightLib.normalizeUseSettings(library && library.settings);
     library = ensureServices(ensureScreens(ensureBibleTab(next)));
     library.theme = theme;
     library.settings = {
       ...(library.settings || {}), volume, muted,
       ...(streamingBrowser ? { streamingBrowser } : {}),
       ...(serviceOpenMode ? { serviceOpenMode } : {}),
+      ...useSettings,
     };
     saveLibrary(); send('library', library);
     if (adblockEnabled() && !adblocker) setupAdblock(); else applyAdblock();
@@ -1412,6 +1551,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:check', () => checkForUpdates(true));
   ipcMain.handle('update:download', () => downloadUpdate());
   ipcMain.handle('update:install', () => installUpdate());
+  ipcMain.handle('update:open-folder', () => {
+    if (updateFile && fs.existsSync(updateFile)) shell.showItemInFolder(updateFile);
+    return updateFile || '';
+  });
+  ipcMain.handle('preflight:status', () => preflightSnapshot());
+  ipcMain.handle('preflight:run', () => runPreflight());
   // Conferência automática ao abrir (só no programa instalado; sem
   // internet, fica quieto e o botão manual continua disponível).
   if (app.isPackaged) setTimeout(() => checkForUpdates(false), 5000);

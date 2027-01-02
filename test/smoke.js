@@ -12,6 +12,8 @@ const importLib = require('../src/lib/import-config');
 const browserLib = require('../src/lib/browser');
 const backupLib = require('../src/lib/backup');
 const shortcutsLib = require('../src/lib/shortcuts');
+const iconsLib = require('../src/lib/icons');
+const preflightLib = require('../src/lib/preflight');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -301,6 +303,7 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
 
 (async () => {
   let lastCommand = null;
+  const remoteAccesses = [];
   const fs0 = require('fs');
   const os0 = require('os');
   const path0 = require('path');
@@ -313,6 +316,7 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
     filesDir: path0.join(mediaDir, 'arquivos'),
     folderRoots: () => [path0.join(mediaDir, 'pasta-filmes')],
     serviceScreen: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    onRemoteAccess: (info) => { remoteAccesses.push(info); },
     getState: () => ({ playback: { mode: 'welcome', projectionOpen: true }, theme: 'minimalista', projectionOpen: true, browsers: [{ id: 'edge', name: 'Microsoft Edge' }], streamingBrowser: 'auto', serviceOpenMode: 'browser', update: { state: 'none', current: '0.9.0', message: 'Você já está na versão mais nova (v0.9.0).' }, sortMode: 'numeric', screens: [{ id: 'welcome', name: 'Boas-vindas' }], tab: { id: 't1', name: 'Sábado', items: [{ title: 'Hino 1', type: 'video' }] }, tabs: [{ id: 't1', name: 'Louvor Jovem', items: [], groups: [{ id: 'g1', name: 'Adoradores 1', cover: '', items: [{ title: 'Música', type: 'video' }] }] }] }),
     onCommand: (cmd) => { lastCommand = cmd; },
   }, 0);
@@ -554,7 +558,7 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
   assert.ok(operatorHtml.includes('Ponto de acesso móvel') && operatorHtml.includes('isolamento'),
     'ajuda celular não alcança PC: hotspot do PC e isolamento de rede');
   const pkg = JSON.parse(readSrc('package.json'));
-  assert.strictEqual(pkg.version, '0.10.0');
+  assert.strictEqual(pkg.version, '0.11.0');
   assert.strictEqual(pkg.build.nsis.include, 'build/installer.nsh');
   const installerNsh = readSrc('build/installer.nsh');
   assert.ok(installerNsh.includes('localport=4780') && installerNsh.includes('customInstall'),
@@ -589,6 +593,230 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
       'duplicado substituir');
     assert.ok(operatorHtml.includes('id="importDialog"') && operatorJs.includes('askImportSelection'),
       'tela de seleção da importação com checkbox por aba/álbum');
+  }
+
+  // ---- v0.11.0 ----
+  // 1. Atualização: spawn com erro (EACCES) cai para shell.openPath;
+  // só fecha o app se o instalador realmente abriu; falha total vira
+  // mensagem amigável com o caminho manual, nunca o erro cru.
+  {
+    const { EventEmitter } = require('events');
+    const fakeChild = (event) => () => {
+      const child = new EventEmitter();
+      child.unref = () => {};
+      setImmediate(() => child.emit(event, Object.assign(new Error('spawn EACCES'), { code: 'EACCES' })));
+      return child;
+    };
+    const file = 'C:\\Users\\x\\AppData\\Roaming\\adorador\\atualizacoes\\Adorador Setup 0.11.0.exe';
+    // spawn falha, openPath abre ('' = sucesso): fecha o app.
+    let quits = 0;
+    let result = await updater.launchInstaller({
+      file, spawnFn: fakeChild('error'),
+      openPathFn: async () => '', quitFn: () => { quits++; }, timeoutMs: 50,
+    });
+    assert.strictEqual(result.ok, true, 'openPath salva quando o spawn falha');
+    assert.strictEqual(result.via, 'openPath');
+    assert.strictEqual(quits, 1, 'fecha só porque o instalador abriu');
+    // spawn abre direto: nem chama o plano B.
+    quits = 0;
+    let openPathCalls = 0;
+    result = await updater.launchInstaller({
+      file, spawnFn: fakeChild('spawn'),
+      openPathFn: async () => { openPathCalls++; return ''; },
+      quitFn: () => { quits++; }, timeoutMs: 50,
+    });
+    assert.strictEqual(result.via, 'spawn');
+    assert.strictEqual(openPathCalls, 0, 'spawn ok não precisa de plano B');
+    assert.strictEqual(quits, 1);
+    // Os dois falham: NÃO fecha, mensagem amigável com caminho manual.
+    quits = 0;
+    result = await updater.launchInstaller({
+      file, spawnFn: fakeChild('error'),
+      openPathFn: async () => 'Failed to open path',
+      quitFn: () => { quits++; }, timeoutMs: 50,
+    });
+    assert.strictEqual(result.ok, false, 'falha total não finge sucesso');
+    assert.strictEqual(quits, 0, 'instalador não abriu: o app NÃO fecha');
+    assert.ok(result.message.includes(file), 'mensagem traz o caminho manual do instalador');
+    assert.ok(!/EACCES|spawn/i.test(result.message), 'nunca mostra o erro cru');
+    assert.ok(result.message.includes('Executar assim mesmo'), 'orienta o passo do Windows');
+    // spawn lançando na hora + openPath lançando: mesmo desfecho amigável.
+    result = await updater.launchInstaller({
+      file,
+      spawnFn: () => { throw Object.assign(new Error('spawn EACCES'), { code: 'EACCES' }); },
+      openPathFn: async () => { throw new Error('nope'); },
+      quitFn: () => { quits++; }, timeoutMs: 50,
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(quits, 0);
+    assert.ok(mainJs.includes('launchInstaller') && mainJs.includes('shell.openPath'),
+      'installUpdate usa spawn tratado + shell.openPath');
+    assert.ok(mainJs.includes("file: updateFile, path: updateFile"),
+      'updateState expõe file/path do instalador');
+    assert.ok(operatorHtml.includes('id="updateFilePath"') && operatorHtml.includes('id="updateOpenFolder"'),
+      'UI de atualização mostra o caminho e abre a pasta do instalador');
+  }
+  // 2. Ícones por tema: forma/cor mudam por família, tom clara/escura.
+  {
+    const themeIds = themesLib.THEMES.map((t) => t.id);
+    for (const name of ['play', 'pause', 'next', 'prev', 'volume', 'mute', 'search',
+      'queue', 'control', 'themes', 'settings', 'projection', 'close', 'welcome', 'black']) {
+      const variants = themeIds.map((t) => iconsLib.icon(name, t));
+      assert.strictEqual(new Set(variants).size, 8,
+        'ícone ' + name + ' tem variante distinta em cada tema');
+      assert.ok(variants.every((v) => v.startsWith('<svg')), 'ícone ' + name + ' é SVG inline');
+    }
+    assert.strictEqual(iconsLib.iconFamily('moderna-clara'), 'moderna');
+    assert.strictEqual(iconsLib.iconFamily('minimalista-escura'), 'minimalista');
+    assert.strictEqual(iconsLib.iconFamily('imagem-moderna-escura'), 'imagem-moderna');
+    assert.strictEqual(iconsLib.iconFamily('imagem-minimalista-clara'), 'imagem-minimalista');
+    assert.strictEqual(iconsLib.iconTone('moderna-clara'), 'clara');
+    assert.strictEqual(iconsLib.iconTone('moderna-escura'), 'escura');
+    assert.ok(iconsLib.icon('play', 'imagem-moderna-escura').includes('ic-badge'),
+      'imagem-moderna: ícone dentro do círculo colorido');
+    assert.ok(iconsLib.icon('play', 'imagem-minimalista-clara').includes('ic-frame'),
+      'imagem-minimalista: ícone dentro do quadrado reto');
+    assert.ok(iconsLib.icon('play', 'minimalista').includes('fill="none"'),
+      'minimalista: só contorno');
+    assert.ok(iconsLib.icon('play', 'moderna-escura').includes('fill="currentColor"'),
+      'moderna: forma cheia');
+    // applyIcons preenche [data-icon] e marca a família no body.
+    const slots = [{ dataset: { icon: 'play' }, innerHTML: '' },
+      { dataset: { icon: 'search' }, innerHTML: '' }];
+    const fakeDoc = { body: { dataset: {} }, querySelectorAll: () => slots };
+    assert.strictEqual(iconsLib.applyIcons(fakeDoc, 'imagem-minimalista-escura'),
+      'imagem-minimalista');
+    assert.strictEqual(fakeDoc.body.dataset.iconFamily, 'imagem-minimalista');
+    assert.ok(slots[0].innerHTML.includes('ic-play'), 'applyIcons desenha o ícone no slot');
+    const iconsServed = await (await fetch(base + '/lib/icons.js')).text();
+    assert.ok(iconsServed.includes('AdoradorIcons'), 'ícones servidos para o celular');
+    assert.ok(themesCss.includes('.ic-fam-moderna') && themesCss.includes('.ic-fam-minimalista')
+      && themesCss.includes('.ic-fam-imagem-moderna') && themesCss.includes('.ic-fam-imagem-minimalista'),
+      'cor dos ícones por família no CSS compartilhado');
+    assert.ok(operatorHtml.includes('lib/icons.js') && remoteHtml.includes('/lib/icons.js'),
+      'operador e celular carregam o sistema de ícones');
+    assert.ok(operatorJs.includes('applyIcons') && remote.includes('applyIcons'),
+      'trocar de tema redesenha os ícones no PC e no celular');
+    for (const icon of ['play', 'prev', 'next', 'volume', 'search', 'queue',
+      'control', 'themes', 'settings', 'projection', 'welcome', 'black']) {
+      assert.ok(operatorHtml.includes(`data-icon="${icon}"`) || operatorJs.includes(`'${icon}'`),
+        'ícone principal no PC: ' + icon);
+      assert.ok(remoteHtml.includes(`data-icon="${icon}"`) || remote.includes(`'${icon}'`),
+        'ícone principal no celular: ' + icon);
+    }
+  }
+  // 3. Celular: barra de controles fixa sempre visível.
+  {
+    const fixed = remoteHtml.slice(remoteHtml.indexOf('id="fixedControls"'),
+      remoteHtml.indexOf('id="bottomNav"'));
+    for (const piece of ['data-cmd="prev"', 'data-cmd="toggle"', 'id="fixedToggle"',
+      'data-cmd="next"', 'data-cmd="mute"', 'id="muteBtn"', 'id="volume"', 'id="volumeVal"']) {
+      assert.ok(fixed.includes(piece), 'barra fixa do celular: ' + piece);
+    }
+    assert.ok(remoteHtml.includes('#fixedControls{position:fixed'),
+      'barra de controles é fixa');
+    assert.ok(/padding:16px 16px 2\d\dpx/.test(remoteHtml),
+      'padding-bottom reserva espaço: a barra não cobre o conteúdo');
+    assert.ok(remote.includes("querySelector('#fixedToggle')"),
+      'botão fixo mostra Tocar/Pausar conforme o estado');
+  }
+  // 4. Celular: busca com resultados logo abaixo do campo.
+  {
+    assert.ok(remoteHtml.includes('id="searchResults"') && remoteHtml.includes('id="searchClear"'),
+      'painel de resultados + limpar na busca do celular');
+    assert.ok(remoteHtml.indexOf('id="search"') < remoteHtml.indexOf('id="searchResults"')
+      && remoteHtml.indexOf('id="searchResults"') < remoteHtml.indexOf('id="nowCard"'),
+      'resultados ficam logo abaixo do campo, antes do resto da tela');
+    assert.ok(remote.includes("querySelector('#searchResults')")
+      && remote.includes('addItems(found, true, resultsBox)'),
+      'resultados renderizam no painel imediato, sem rolar');
+    assert.ok(remote.includes("e.key === 'Escape'") && remote.includes('clearSearch'),
+      'limpar/Esc fecha os resultados');
+    assert.ok(remote.includes('clearSearch();\n      return;') || remote.includes('clearSearch()'),
+      'tocar num resultado fecha a busca');
+  }
+  // 5. Modo Culto x Pessoal persistido e sincronizado.
+  {
+    assert.strictEqual(preflightLib.normalizeUseMode('pessoal'), 'pessoal');
+    assert.strictEqual(preflightLib.normalizeUseMode('lixo'), 'culto',
+      'padrão seguro: culto');
+    assert.deepStrictEqual(preflightLib.normalizeUseSettings({}),
+      { useMode: 'culto', showWelcomeOnStart: true });
+    assert.strictEqual(preflightLib.shouldShowWelcome({ showWelcomeOnStart: false }), false);
+    assert.ok(mainJs.includes("type === 'use-mode'") && mainJs.includes("type === 'welcome-pref'"),
+      'comandos de modo de uso/boas-vindas no processo principal');
+    assert.ok(mainJs.includes('useMode: preflightLib.normalizeUseMode'),
+      'estado do celular traz o modo de uso (sincronizado)');
+    assert.ok(operatorHtml.includes('name="useMode"') && operatorHtml.includes('value="pessoal"'),
+      'Modo Culto/Pessoal nas Configurações do PC');
+    assert.ok(remoteHtml.includes('id="useModeRemote"') && remote.includes("'use-mode'"),
+      'Modo Culto/Pessoal também no celular');
+  }
+  // 6+7. Boas-vindas ao abrir (QR, atualização) + teste pré-culto.
+  {
+    for (const id of ['welcomeOverlay', 'welcomeQr', 'welcomeRemoteUrl', 'welcomeUpdate',
+      'welcomeShowToggle', 'welcomeStartBtn', 'welcomeCloseBtn', 'runPreflightBtn',
+      'testProjectionBtn', 'testSoundBtn', 'testScreenYes', 'testScreenNo',
+      'soundYes', 'soundNo', 'preflightList']) {
+      assert.ok(operatorHtml.includes(`id="${id}"`), 'boas-vindas/pré-culto: ' + id);
+    }
+    assert.ok(operatorJs.includes('shouldShowWelcome(library.settings)) openWelcome()'),
+      'boas-vindas abre ao iniciar quando configurado');
+    assert.ok(mainJs.includes("type === 'preflight-test-screen'") && mainJs.includes("mode: 'test'"),
+      'tela de teste projetada pelo processo principal');
+    const projHtml2 = readSrc('src/projection.html');
+    assert.ok(projHtml2.includes('id="testScreen"') && projHtml2.includes('TESTE DE PROJEÇÃO'),
+      'tela de teste identificável na projeção (sem YouTube)');
+    assert.ok(projJs.includes("p.mode === 'test'"), 'projeção desenha a tela de teste');
+    assert.ok(mainJs.includes('onRemoteAccess') && mainJs.includes('lastPhoneAccess'),
+      'último acesso do celular registrado no processo principal');
+    assert.ok(mainJs.includes('preflight:run') && mainJs.includes('generate_204'),
+      'teste de internet/YouTube leve com prazo');
+    // Acesso local (127.0.0.1, os fetches deste smoke) NÃO conta como
+    // celular conectado.
+    assert.strictEqual(remoteAccesses.length, 0,
+      'acesso do próprio PC não conta como celular');
+    // Lógica pura do checklist: passa/falha/pendente/aviso por item.
+    const now = Date.now();
+    const okResults = preflightLib.evaluatePreflight({
+      displays: { count: 2, projectionOpen: true },
+      testScreen: { shown: true, confirmed: true },
+      sound: { played: true, confirmed: true },
+      phone: { lastSeenAt: now - 1000, now },
+      internet: { checked: true, ok: true },
+      update: { state: 'none', current: '0.11.0' },
+    });
+    assert.ok(okResults.every((r) => r.status === 'pass'),
+      'checklist todo ok quando está tudo certo: ' +
+      okResults.map((r) => r.id + '=' + r.status).join(','));
+    assert.strictEqual(preflightLib.preflightSummary(okResults).ready, true);
+    const badResults = preflightLib.evaluatePreflight({
+      displays: { count: 1, projectionOpen: false },
+      testScreen: { shown: true, confirmed: false },
+      sound: { played: true, confirmed: false },
+      phone: { lastSeenAt: 0, now },
+      internet: { checked: true, ok: false },
+      update: { state: 'available', version: '0.12.0', current: '0.11.0' },
+    });
+    const byId = Object.fromEntries(badResults.map((r) => [r.id, r]));
+    assert.strictEqual(byId.monitor.status, 'fail');
+    assert.ok(byId.monitor.hint.includes('Win+P'), 'orientação PT-BR do monitor');
+    assert.strictEqual(byId['test-screen'].status, 'fail');
+    assert.strictEqual(byId.sound.status, 'fail');
+    assert.strictEqual(byId.phone.status, 'pending');
+    assert.ok(byId.phone.hint.includes('QR Code'), 'orientação do celular');
+    assert.strictEqual(byId.internet.status, 'fail');
+    assert.strictEqual(byId.update.status, 'warn',
+      'atualização disponível é aviso, não falha');
+    assert.strictEqual(preflightLib.preflightSummary(badResults).ready, false);
+    assert.ok(preflightLib.preflightSummary(badResults).text.includes('nada aqui trava'),
+      'falha no teste não trava o uso');
+    const pending = preflightLib.evaluatePreflight({});
+    assert.ok(pending.every((r) => r.status === 'pending'),
+      'sem rodar nada, tudo pendente (não finge que passou)');
+    assert.strictEqual(preflightLib.phoneConnected(now - 30000, now), false,
+      'celular que sumiu há 30s não conta como conectado');
+    assert.strictEqual(preflightLib.phoneConnected(now - 3000, now), true);
   }
   const themesServed = await (await fetch(base + '/themes.css')).text();
   assert.ok(themesServed.includes('minimalista'), 'temas servidos para o celular');

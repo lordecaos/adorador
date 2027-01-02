@@ -38,4 +38,7 @@ contextBridge.exposeInMainWorld('adorador', {
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   onUpdateStatus: (fn) => ipcRenderer.on('update-status', (_e, s) => fn(s)),
+  openUpdateFolder: () => ipcRenderer.invoke('update:open-folder'),
+  preflightStatus: () => ipcRenderer.invoke('preflight:status'),
+  runPreflight: () => ipcRenderer.invoke('preflight:run'),
 });
