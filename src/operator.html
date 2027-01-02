@@ -89,7 +89,9 @@
   #progressBox{flex:1 1 220px;min-width:180px}
   .volrow{display:flex;align-items:center;gap:8px}
   .volrow input{flex:1}
-  #volumeBox{flex:0 1 240px;min-width:170px}
+  #volumeBox{flex:0 1 280px;min-width:200px}
+  #fadeInBtn[aria-pressed="true"]{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
+  #fadeOutBtn:disabled{opacity:.55}
   /* Janelinha própria (overlay): o <dialog> do Electron não deixava digitar. */
   .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}
   .overlay .box{background:var(--panel);color:var(--text);border:1px solid var(--accent-soft);border-radius:var(--radius);padding:20px;width:min(460px,92vw);box-shadow:var(--shadow)}
@@ -447,6 +449,10 @@
     <div class="volrow">
       <button id="muteBtn" title="Silenciar / restaurar o som"><span class="iconSlot" data-icon="volume"></span> Som</button>
       <input id="volume" type="range" min="0" max="100" value="100">
+    </div>
+    <div class="volrow" style="margin-top:6px">
+      <button id="fadeInBtn" aria-pressed="false" title="Ligado: o hino começa baixinho e o volume sobe devagar">↗ Entrada suave</button>
+      <button id="fadeOutBtn" title="Diminui o volume devagar até zerar e pausa, sem cortar o hino">↘ Saída suave</button>
     </div>
   </div>
 </footer>

@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const AUDIO_EXTS = ['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'];
+const AUDIO_EXTS = ['.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.flac', '.aac'];
 const VIDEO_EXTS = ['.mp4', '.webm', '.mov', '.m4v', '.mkv', '.avi'];
 const MEDIA_EXTS = [...AUDIO_EXTS, ...VIDEO_EXTS];
 const MAX_DEPTH = 5;

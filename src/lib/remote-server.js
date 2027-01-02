@@ -45,6 +45,7 @@ const MEDIA_TYPES = {
   '.m4v': 'video/x-m4v', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
   '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.aac': 'audio/aac',
+  '.oga': 'audio/ogg', '.opus': 'audio/ogg',
 };
 
 /**
@@ -88,6 +89,7 @@ function startRemoteServer(hooks, port = 4780) {
       '/index.html': ['remote.html', 'text/html; charset=utf-8'],
       '/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
       '/lib/sort.js': ['lib/sort.js', 'text/javascript; charset=utf-8'],
+      '/lib/search.js': ['lib/search.js', 'text/javascript; charset=utf-8'],
       '/lib/themes.js': ['lib/themes.js', 'text/javascript; charset=utf-8'],
       '/lib/icons.js': ['lib/icons.js', 'text/javascript; charset=utf-8'],
       '/themes.css': ['themes.css', 'text/css; charset=utf-8'],

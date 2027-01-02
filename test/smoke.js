@@ -14,6 +14,8 @@ const backupLib = require('../src/lib/backup');
 const shortcutsLib = require('../src/lib/shortcuts');
 const iconsLib = require('../src/lib/icons');
 const preflightLib = require('../src/lib/preflight');
+const fadeLib = require('../src/lib/fade');
+const searchLib = require('../src/lib/search');
 
 // "Importar como álbum": vídeos dentro do grupo, não soltos na aba.
 {
@@ -558,7 +560,7 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
   assert.ok(operatorHtml.includes('Ponto de acesso móvel') && operatorHtml.includes('isolamento'),
     'ajuda celular não alcança PC: hotspot do PC e isolamento de rede');
   const pkg = JSON.parse(readSrc('package.json'));
-  assert.strictEqual(pkg.version, '0.11.0');
+  assert.strictEqual(pkg.version, '0.12.0');
   assert.strictEqual(pkg.build.nsis.include, 'build/installer.nsh');
   const installerNsh = readSrc('build/installer.nsh');
   assert.ok(installerNsh.includes('localport=4780') && installerNsh.includes('customInstall'),
@@ -818,6 +820,118 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
       'celular que sumiu há 30s não conta como conectado');
     assert.strictEqual(preflightLib.phoneConnected(now - 3000, now), true);
   }
+
+  // ---- v0.12.0 ----
+  // 1. MP3/áudio: extensões na pasta e no seletor, tela de apresentação.
+  {
+    assert.ok(folderLib.AUDIO_EXTS.includes('.mp3') && folderLib.AUDIO_EXTS.includes('.opus'),
+      'pasta reconhece MP3 e Opus como áudio');
+    assert.ok(mainJs.includes("'mp3'") && mainJs.includes("'opus'"),
+      'seletor de arquivos aceita MP3/Opus');
+    const projHtml = readSrc('src/projection.html');
+    assert.ok(projHtml.includes('id="localAudio"') && projHtml.includes('Tocando agora')
+      && projHtml.includes('id="eq"'), 'MP3 projeta tela de apresentação do Adorador');
+    assert.ok(projJs.includes("p.item.kind === 'audio'"), 'projeção trata item de áudio');
+  }
+  // 2. Fade in/out: rampa suave, comandos e botões PC + celular.
+  {
+    assert.strictEqual(fadeLib.fadeVolume(0, 80, 0), 0, 'fade in começa do zero');
+    assert.strictEqual(fadeLib.fadeVolume(0, 80, 1), 80, 'fade in chega no alvo');
+    assert.strictEqual(fadeLib.fadeVolume(80, 0, 1), 0, 'fade out zera');
+    const mid = fadeLib.fadeVolume(0, 100, 0.5);
+    assert.ok(mid > 30 && mid < 70, 'meio da rampa é meio do caminho');
+    assert.ok(fadeLib.fadeVolume(0, 100, 0.25) < fadeLib.fadeVolume(0, 100, 0.75),
+      'rampa é crescente');
+    assert.ok(mainJs.includes("'fade-in-toggle'") && mainJs.includes("'fade-out'")
+      && mainJs.includes('fadeOutAndPause') && mainJs.includes('effectiveVolume'),
+      'comandos de fade no processo principal');
+    assert.ok(operatorHtml.includes('id="fadeInBtn"') && operatorHtml.includes('id="fadeOutBtn"'),
+      'botões de entrada/saída suave no PC');
+    assert.ok(remoteHtml.includes('id="fadeInBtn"') && remoteHtml.includes('id="fadeOutBtn"'),
+      'botões de entrada/saída suave no celular');
+    assert.ok(projJs.includes('effectiveVolume'), 'projeção obedece o volume da rampa');
+  }
+  // 3. Atualizador em Documentos\Adorador, abre a pasta se falhar,
+  // apaga instalador já instalado (não o de versão futura).
+  {
+    const path = require('path');
+    assert.strictEqual(updater.installerDir('C:\\Users\\x\\Documents', path.win32.join),
+      'C:\\Users\\x\\Documents\\Adorador', 'instalador baixa em Documentos\\Adorador');
+    assert.ok(mainJs.includes("app.getPath('documents')") && mainJs.includes('cleanupInstallers'),
+      'main baixa em Documentos e limpa instaladores antigos ao abrir');
+    assert.strictEqual(updater.shouldCleanInstaller('Adorador.Setup.0.11.0.exe', '0.12.0'), true,
+      'instalador já instalado é apagado');
+    assert.strictEqual(updater.shouldCleanInstaller('Adorador.Setup.0.12.0.exe', '0.12.0'), true,
+      'instalador da versão atual é apagado');
+    assert.strictEqual(updater.shouldCleanInstaller('Adorador.Setup.0.13.0.exe', '0.12.0'), false,
+      'instalador de versão futura NÃO é apagado');
+    assert.strictEqual(updater.shouldCleanInstaller('outro.exe', '0.12.0'), false,
+      'exe sem versão no nome fica');
+    const { EventEmitter } = require('events');
+    let folderOpened = '';
+    const result = await updater.launchInstaller({
+      file: 'C:\\Users\\x\\Documents\\Adorador\\Adorador.Setup.0.12.0.exe',
+      spawnFn: () => {
+        const c = new EventEmitter(); c.unref = () => {};
+        setImmediate(() => c.emit('error', Object.assign(new Error('spawn EACCES'), { code: 'EACCES' })));
+        return c;
+      },
+      openPathFn: async () => 'Failed to open path',
+      openFolderFn: async (f) => { folderOpened = f; },
+      quitFn: () => { throw new Error('não pode fechar'); },
+      timeoutMs: 50,
+    });
+    assert.strictEqual(result.ok, false);
+    assert.ok(folderOpened.endsWith('Adorador.Setup.0.12.0.exe'),
+      'falhou abrir o instalador: abre a pasta dele');
+    assert.ok(result.message.includes('Documentos'), 'mensagem aponta a pasta fácil');
+  }
+  // 4. ESC fecha a projeção (operador, projeção e processo principal).
+  {
+    assert.deepStrictEqual(
+      shortcutsLib.shortcutForEvent({ key: 'Escape', target: { tagName: 'BODY' } }),
+      { type: 'projection-close' }, 'ESC no operador fecha a projeção');
+    assert.strictEqual(
+      shortcutsLib.shortcutForEvent({ key: 'Escape', target: { tagName: 'INPUT' } }), null,
+      'ESC digitando não fecha nada');
+    assert.ok(shortcutsLib.HELP.includes('ESC'), 'ajuda documenta o ESC');
+    assert.ok(mainJs.includes('before-input-event') && mainJs.includes("'Escape'"),
+      'ESC com foco na projeção também fecha');
+    assert.ok(projJs.includes("'Escape'"), 'página de projeção escuta ESC');
+  }
+  // 5. Celular: abrir/fechar projeção na barra fixa de controles.
+  {
+    const fixed = remoteHtml.slice(remoteHtml.indexOf('id="fixedControls"'),
+      remoteHtml.indexOf('id="bottomNav"'));
+    assert.ok(fixed.includes('id="fixedProjectionBtn"'),
+      'botão de projeção dentro da barra fixa do celular');
+    assert.ok(remote.includes("querySelector('#fixedProjectionBtn')"),
+      'botão fixo de projeção ligado no remote.js');
+  }
+  // 6. Busca do celular prioriza a pasta/aba atual.
+  {
+    const entries = [
+      { item: { title: 'Graça' }, tabId: 'dom', groupId: null, origin: 'Domingo' },
+      { item: { title: 'Graça excelsa' }, tabId: 'sab', groupId: 'provai', origin: 'Sábado › Provai' },
+      { item: { title: 'Graça maior' }, tabId: 'sab', groupId: null, origin: 'Sábado' },
+      { item: { title: 'Outra' }, tabId: 'sab', groupId: 'provai', origin: 'Sábado › Provai' },
+    ];
+    const found = searchLib.rankEntries(entries, 'graça', { tabId: 'sab', groupId: 'provai' });
+    assert.deepStrictEqual(found.map((e) => e.item.title),
+      ['Graça excelsa', 'Graça maior', 'Graça'],
+      'pasta atual primeiro, aba atual depois, outras por último (sem sumir)');
+    const numeric = searchLib.rankEntries([
+      { item: { title: '001 - Santo' }, tabId: 'dom', groupId: null, origin: 'Domingo' },
+      { item: { title: '100 - Louvor' }, tabId: 'sab', groupId: null, origin: 'Sábado' },
+    ], '1', { tabId: 'sab', groupId: null });
+    assert.strictEqual(numeric[0].item.title, '100 - Louvor',
+      'número: pasta atual também vem primeiro');
+    assert.ok(remote.includes('AdoradorSearch.rankEntries'),
+      'busca do celular usa a priorização da pasta atual');
+    const searchServed = await (await fetch(base + '/lib/search.js')).text();
+    assert.ok(searchServed.includes('rankEntries'), 'lib de busca servida para o celular');
+  }
+
   const themesServed = await (await fetch(base + '/themes.css')).text();
   assert.ok(themesServed.includes('minimalista'), 'temas servidos para o celular');
   server.close();

@@ -575,6 +575,16 @@ function render() {
     playback.mode === 'item' && playback.playing ? 'pause' : 'play',
     playback.mode === 'item' && playback.playing ? 'Pausar' : 'Tocar');
   $('#muteBtn').title = playback.muted ? 'Restaurar o som' : 'Silenciar';
+  const fadeInBtn = $('#fadeInBtn');
+  if (fadeInBtn) {
+    fadeInBtn.setAttribute('aria-pressed', playback.fadeIn ? 'true' : 'false');
+    fadeInBtn.textContent = playback.fadeIn ? '↗ Entrada suave: ligada' : '↗ Entrada suave';
+  }
+  const fadeOutBtn = $('#fadeOutBtn');
+  if (fadeOutBtn) {
+    fadeOutBtn.disabled = !!playback.fadingOut;
+    fadeOutBtn.textContent = playback.fadingOut ? '↘ Saindo devagar…' : '↘ Saída suave';
+  }
   $('#nowPlaying').innerHTML =
     playback.mode === 'item' && playback.item ? iconLabel('play', playback.item.title) :
     playback.mode === 'bible' && playback.bible ? iconLabel('bible', playback.bible.reference) :
@@ -1199,6 +1209,8 @@ $('#progress').addEventListener('change', (e) => {
 });
 window.adorador.onProgress((p) => renderProgress(p.position, p.duration));
 $('#muteBtn').onclick = () => window.adorador.command({ type: 'mute' });
+$('#fadeInBtn').onclick = () => window.adorador.command({ type: 'fade-in-toggle' });
+$('#fadeOutBtn').onclick = () => window.adorador.command({ type: 'fade-out' });
 
 // Relê as pastas-fonte de uma aba (no máximo a cada 10s por aba) para
 // refletir arquivo adicionado/apagado na pasta do PC.

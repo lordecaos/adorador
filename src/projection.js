@@ -65,10 +65,12 @@ function applyLocalItem(p) {
     localFileKey = keepKey;
   }
   const video = $('#localVideo');
-  const isAudio = p.item.kind === 'audio';
+  const isAudio = p.item.kind === 'audio' ||
+    /\.(mp3|wav|ogg|oga|opus|m4a|flac|aac)(\?|$)/i.test(p.item.url || p.item.file || p.item.path || '');
   $('#localAudio').classList.toggle('hidden', !isAudio);
   video.style.visibility = isAudio ? 'hidden' : 'visible';
   $('#localTitle').textContent = p.item.title || '';
+  $('#localAudio').classList.toggle('playing', !!p.playing);
   const key = p.item.path || p.item.file || p.item.url || '';
   if (key !== localFileKey || startAtAppliedForSeq !== p.playSeq) {
     const sameFile = key === localFileKey;
@@ -151,7 +153,10 @@ function makeFrame(videoId, autoplay, muted) {
 
 function syncVolume(p) {
   if (!p) return;
-  if (typeof p.volume === 'number') desiredVolume = Math.min(100, Math.max(0, p.volume));
+  // Durante entrada/saída suave, quem manda é o volume efetivo da
+  // rampa; fora dela, o volume alvo do slider.
+  const v = typeof p.effectiveVolume === 'number' ? p.effectiveVolume : p.volume;
+  if (typeof v === 'number') desiredVolume = Math.min(100, Math.max(0, v));
   if (typeof p.muted === 'boolean') desiredMuted = p.muted;
 }
 
@@ -407,6 +412,13 @@ function apply(p) {
     $('#preloadWrap').replaceChildren(preloadFrame);
   }
 }
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && window.adorador) {
+    e.preventDefault();
+    window.adorador.command({ type: 'projection-close' }).catch(() => {});
+  }
+});
 
 if (window.adorador) {
   window.adorador.onPlayback(apply);

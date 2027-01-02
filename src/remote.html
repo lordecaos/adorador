@@ -8,7 +8,7 @@
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);
-    padding:16px 16px 216px}
+    padding:16px 16px 284px}
   h1{font-size:24px;margin:0}.muted{color:var(--muted)}
   .topRow{display:flex;align-items:center;gap:10px}
   .topRow .sp{flex:1}
@@ -104,6 +104,10 @@
   #fixedControls .fixedVol{display:flex;align-items:center;gap:10px;margin-top:6px}
   #fixedControls .fixedVol input{flex:1;height:38px;accent-color:var(--accent)}
   #fixedControls .fixedVol .volVal{min-width:44px;text-align:right;color:var(--muted)}
+  #fixedControls .fixedRow2{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px;margin-top:6px}
+  #fixedControls .fixedRow2 button{min-height:48px;font-size:15px}
+  #fadeInBtn[aria-pressed="true"]{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
+  #fadeOutBtn:disabled{opacity:.55}
   /* Navegação inferior */
   #bottomNav{position:fixed;left:0;right:0;bottom:0;background:var(--sidebar);
     border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);
@@ -260,6 +264,11 @@
     <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
     <span class="volVal" id="volumeVal">100</span>
   </div>
+  <div class="fixedRow2">
+    <button id="fixedProjectionBtn" title="Abrir/fechar a projeção"><span class="iconSlot" data-icon="projection"></span> Projeção</button>
+    <button id="fadeInBtn" aria-pressed="false" title="Ligado: o hino começa baixinho e sobe devagar">↗ Entrada suave</button>
+    <button id="fadeOutBtn" title="Diminui devagar até zerar e pausa, sem cortar">↘ Saída suave</button>
+  </div>
 </div>
 <nav id="bottomNav">
   <button data-view="inicio" class="active"><span class="iconSlot" data-icon="home"></span>Início</button>
@@ -270,6 +279,7 @@
 <script src="/lib/themes.js"></script>
 <script src="/lib/icons.js"></script>
 <script src="/lib/sort.js"></script>
+<script src="/lib/search.js"></script>
 <script src="/remote.js"></script>
 </body>
 </html>

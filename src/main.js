@@ -17,6 +17,7 @@ const themesLib = require('./lib/themes');
 const browserLib = require('./lib/browser');
 const backupLib = require('./lib/backup');
 const preflightLib = require('./lib/preflight');
+const fadeLib = require('./lib/fade');
 const { startRemoteServer } = require('./lib/remote-server');
 
 // A projeção toca sem clique naquela janela: sem isto o Chromium bloqueia
@@ -119,6 +120,11 @@ function openYoutubeLogin() {
 // Estado compartilhado (o que está no ar e a fila). A lógica de fila/
 // avanço fica em lib/playback.js (testável fora do Electron).
 let playback = playbackLib.createState();
+// Entrada/saída suaves: volume é o ALVO (slider); effectiveVolume é o
+// que está saindo agora durante a rampa (null = igual ao alvo).
+playback.fadeIn = false;
+playback.fadingOut = false;
+playback.effectiveVolume = null;
 let volumeBeforeMute = 100; // para o botão de mudo restaurar o volume anterior
 let volumeSaveTimer = null;
 let library = null; // { tabs: [...], theme: 'moderna-escura'|'moderna-clara'|'minimalista' }
@@ -150,6 +156,7 @@ function defaultLibrary() {
       // nele). 'pessoal' não apaga nada, só muda o destaque inicial.
       useMode: 'culto', // culto | pessoal
       showWelcomeOnStart: true, // tela de boas-vindas + teste ao abrir
+      fadeIn: false, // entrada suave de volume ao iniciar o hino
     },
     // Abas padrão (pedido do Lucas): Bíblia primeiro, depois os cultos.
     tabs: [
@@ -220,7 +227,7 @@ function loadLibrary() {
       raw.settings = {
         adblock: true, volume: 100, muted: false, sortMode: 'auto',
         streamingBrowser: 'auto', serviceOpenMode: 'browser',
-        useMode: 'culto', showWelcomeOnStart: true,
+        useMode: 'culto', showWelcomeOnStart: true, fadeIn: false,
         ...(raw.settings || {}),
       };
       Object.assign(raw.settings, preflightLib.normalizeUseSettings(raw.settings));
@@ -249,14 +256,80 @@ function persistVolume() {
   volumeSaveTimer = setTimeout(saveLibrary, 400);
 }
 
+const effectiveVolume = () =>
+  (typeof playback.effectiveVolume === 'number' ? playback.effectiveVolume : playback.volume);
+
 function applyFallbackVolume() {
-  const v = Math.min(1, Math.max(0, playback.volume / 100));
+  const v = Math.min(1, Math.max(0, effectiveVolume() / 100));
   const code = `v.volume = ${v}; v.muted = ${playback.muted ? 'true' : 'false'};`;
   fallbackVideoJs(code);
   serviceVideoJs(code);
 }
 
+// ---- Entrada/saída suaves de volume (fade) ----
+// Rampa de 4s no processo principal: vale igual para YouTube, arquivo
+// local (MP3/filme) e plano B, e o celular/operador veem o estado.
+let fadeTimer = null;
+function stopFade(restore = true) {
+  if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+  playback.fadingOut = false;
+  if (restore) playback.effectiveVolume = null;
+}
+function pushEffectiveVolume() {
+  send('volume', { value: effectiveVolume(), muted: playback.muted });
+  if (projectionFallback || serviceWin) applyFallbackVolume();
+}
+function runFade(from, to, onDone) {
+  stopFade(false);
+  const startedAt = Date.now();
+  playback.effectiveVolume = from;
+  pushEffectiveVolume();
+  fadeTimer = setInterval(() => {
+    const now = Date.now();
+    const progress = (now - startedAt) / fadeLib.FADE_MS;
+    playback.effectiveVolume = fadeLib.fadeVolume(from, to, progress);
+    pushEffectiveVolume();
+    if (fadeLib.isFadeDone(startedAt, now)) {
+      stopFade(false);
+      playback.effectiveVolume = to;
+      pushEffectiveVolume();
+      if (onDone) onDone();
+    }
+  }, 100);
+  if (fadeTimer.unref) fadeTimer.unref();
+}
+// Entrada suave: hino novo começa baixinho e sobe até o volume alvo.
+function maybeFadeIn() {
+  if (!playback.fadeIn || playback.mode !== 'item' || playback.muted || playback.volume <= 0) {
+    stopFade(true);
+    return;
+  }
+  runFade(0, playback.volume, () => {
+    playback.effectiveVolume = null;
+    setPlayback({});
+  });
+  setPlayback({});
+}
+// Saída suave: diminui até zerar devagar e pausa sem cortar (não
+// avança a fila; o volume alvo fica guardado para a próxima).
+function fadeOutAndPause() {
+  if (playback.mode !== 'item' || !playback.playing) return playback;
+  saveCurrentPosition();
+  playback.fadingOut = true;
+  const from = effectiveVolume();
+  runFade(from, 0, () => {
+    if (serviceWin && !serviceWin.isDestroyed()) serviceVideoJs('v.pause();');
+    if (projectionFallback) fallbackVideoJs('v.pause();');
+    playback.fadingOut = false;
+    playback.effectiveVolume = null; // alvo volta a valer ao retomar
+    setPlayback({ playing: false });
+    pushEffectiveVolume();
+  });
+  return setPlayback({});
+}
+
 function setVolume(value) {
+  stopFade(true); // mexeu no slider: a rampa para e o alvo manda
   const volume = Math.min(100, Math.max(0, Math.round(Number(value) || 0)));
   if (volume > 0) volumeBeforeMute = volume;
   setPlayback({ volume, muted: false });
@@ -267,6 +340,7 @@ function setVolume(value) {
 }
 
 function toggleMute() {
+  stopFade(true);
   if (playback.muted) {
     const volume = volumeBeforeMute > 0 ? volumeBeforeMute : 100;
     setPlayback({ volume, muted: false });
@@ -390,7 +464,9 @@ function projectIndex(tabId, groupId, index, itemSnapshot) {
   // a música nova terminava (bug da v0.8.0).
   playbackLib.project(playback, { tabId, groupId: groupId || null, index, item: itemSnapshot }, listFor, { replace: true });
   applyStartAt();
-  return setPlayback({});
+  const out = setPlayback({});
+  maybeFadeIn();
+  return out;
 }
 
 // Guarda a posição atual se o álbum retoma de onde parou.
@@ -418,12 +494,15 @@ function playNext() {
   const advanced = playbackLib.next(playback, listFor);
   if (!advanced) return projectScreen(); // sem próximo: boas-vindas, não tela preta
   applyStartAt();
-  return setPlayback({});
+  const out = setPlayback({});
+  maybeFadeIn();
+  return out;
 }
 
 // Tela de espera (boas-vindas ou outra criada pelo usuário), com imagem/
 // vídeo de fundo servido pelo servidor local.
 function projectScreen(screenId) {
+  stopFade(true);
   const screens = (library && library.screens) || [];
   const screen = screens.find((s) => s.id === screenId) || screens[0] || defaultScreen();
   const mediaUrl = screen.media && screen.media.file
@@ -832,6 +911,20 @@ function handleCommand(cmd) {
       mode: 'test', item: null, bible: null, screen: null, playing: false,
     });
   }
+  // Entrada suave ligada/desligada (fica salva, vale PC e celular) e
+  // saída suave (diminui até zerar e pausa, sem cortar o hino).
+  if (type === 'fade-in-toggle') {
+    playback.fadeIn = cmd.enabled !== undefined ? !!cmd.enabled : !playback.fadeIn;
+    library.settings = { ...(library.settings || {}), fadeIn: playback.fadeIn };
+    saveLibrary();
+    send('library', library);
+    return setPlayback({});
+  }
+  if (type === 'fade-out') {
+    // No navegador externo não dá para mandar no volume: não finge.
+    if (externalBrowser) return playback;
+    return fadeOutAndPause();
+  }
   if (type === 'update-check') { checkForUpdates(true); return playback; }
   if (type === 'service-close') {
     closeService();
@@ -898,7 +991,7 @@ function handleCommand(cmd) {
   }
   // Serviço no navegador externo: pause/±10s/volume de dentro do
   // navegador não dá para mandar daqui — não finge que mandou.
-  if (externalBrowser && ['play', 'pause', 'toggle', 'seek', 'seek-to', 'volume', 'mute'].includes(type)) {
+  if (externalBrowser && ['play', 'pause', 'toggle', 'seek', 'seek-to', 'volume', 'mute', 'fade-out'].includes(type)) {
     return playback;
   }
   // Play/pause/±10s também mexem no vídeo do serviço aberto.
@@ -922,7 +1015,7 @@ function handleCommand(cmd) {
     case 'queue-remove': playbackLib.removeFromQueue(playback, cmd.queueIndex, listFor); return setPlayback({});
     case 'queue-move': playbackLib.moveInQueue(playback, Number(cmd.from), Number(cmd.to), listFor); return setPlayback({});
     case 'queue-clear': playbackLib.clearQueue(playback, listFor); return setPlayback({});
-    case 'bible': return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, screen: null, playing: false });
+    case 'bible': stopFade(true); return setPlayback({ mode: 'bible', bible: cmd.bible || null, item: null, screen: null, playing: false });
     case 'next': return playNext();
     // Fim do vídeo avisado pela projeção: só avança se for do item que
     // está no ar (playSeq) e uma única vez — aviso repetido/atrasado
@@ -941,13 +1034,25 @@ function handleCommand(cmd) {
         }
         if (playback.mode === 'welcome') return projectScreen();
         applyStartAt();
+        const out = setPlayback({});
+        maybeFadeIn();
+        return out;
       }
       return setPlayback({});
     }
     case 'prev': return projectIndex(playback.tabId, playback.groupId, Math.max(0, playback.index - 1));
-    case 'play': return setPlayback({ playing: true });
-    case 'pause': saveCurrentPosition(); return setPlayback({ playing: false });
-    case 'toggle': if (playback.playing) saveCurrentPosition(); return setPlayback({ playing: !playback.playing });
+    case 'play': {
+      const out = setPlayback({ playing: true });
+      maybeFadeIn();
+      return out;
+    }
+    case 'pause': stopFade(true); saveCurrentPosition(); return setPlayback({ playing: false });
+    case 'toggle': {
+      if (playback.playing) { stopFade(true); saveCurrentPosition(); return setPlayback({ playing: false }); }
+      const out = setPlayback({ playing: true });
+      maybeFadeIn();
+      return out;
+    }
     case 'seek': send('seek', cmd.seconds || 0); return playback;
     case 'seek-to': {
       const target = Math.max(0, Number(cmd.seconds) || 0);
@@ -958,7 +1063,7 @@ function handleCommand(cmd) {
     }
     case 'volume': return setVolume(cmd.value);
     case 'mute': return toggleMute();
-    case 'black': return setPlayback({ mode: 'black', bible: null, screen: null, playing: false });
+    case 'black': stopFade(true); return setPlayback({ mode: 'black', bible: null, screen: null, playing: false });
     case 'welcome': return projectScreen(cmd.screenId);
     case 'screen': return projectScreen(cmd.screenId);
     default: return playback;
@@ -993,6 +1098,14 @@ function createProjection() {
   loadProjectionPage();
   projectionWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   projectionWin.setFullScreen(true);
+  // ESC fecha a projeção (atalho rápido do Lucas), mesmo com o foco
+  // nela — sem isso o ESC só sairia do fullscreen e a tela ficava.
+  projectionWin.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      closeProjection();
+    }
+  });
   playback.projectionOpen = true;
   projectionWin.on('closed', () => {
     projectionWin = null;
@@ -1140,9 +1253,13 @@ async function checkForUpdates(manual) {
   }
 }
 
+const updateDir = () => updaterLib.installerDir(app.getPath('documents'), path.join);
+
 async function downloadUpdate() {
   if (!updateRelease || updateState.state === 'downloading') return updateState;
-  const dir = path.join(app.getPath('userData'), 'atualizacoes');
+  // Pasta fácil (Documentos\Adorador): se o Windows barrar a abertura
+  // automática, a pessoa acha o instalador sem caçar pasta escondida.
+  const dir = updateDir();
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, updateRelease.assetName.replace(/[\\/:*?"<>|]/g, '_'));
   setUpdate({ state: 'downloading', percent: 0, message: `Baixando a v${updateRelease.version}…` });
@@ -1169,7 +1286,7 @@ async function downloadUpdate() {
     updateFile = dest;
     return setUpdate({
       state: 'downloaded', percent: 100, file: dest, path: dest,
-      message: `v${updateRelease.version} baixada. Toque em "Instalar e reiniciar" — suas abas ficam salvas.`,
+      message: `v${updateRelease.version} baixada em Documentos\Adorador. Toque em "Instalar e reiniciar" — suas abas ficam salvas.`,
     });
   } catch (e) {
     try { fs.unlinkSync(dest); } catch (_) { /* arquivo parcial */ }
@@ -1203,6 +1320,12 @@ async function installUpdate() {
     file: updateFile,
     spawnFn: (file) => spawn(file, [], { detached: true, stdio: 'ignore' }),
     openPathFn: (file) => shell.openPath(file),
+    // Não abriu: abre a pasta Documentos\Adorador com o instalador
+    // selecionado, para clicar duas vezes nele.
+    openFolderFn: async (file) => {
+      shell.showItemInFolder(file);
+      await shell.openPath(path.dirname(file));
+    },
     // Fecha só em sucesso (launchInstaller garante), com um respiro
     // para o instalador assumir a tela.
     quitFn: () => setTimeout(() => app.quit(), 600),
@@ -1287,10 +1410,21 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('Backup automático da biblioteca falhou:', e && e.message);
   }
+  // Limpeza pós-atualização: apaga instalador de versão já instalada
+  // (Documentos\Adorador e a pasta antiga escondida). Instalador de
+  // versão mais nova fica — pode ser atualização ainda não instalada.
+  try {
+    updaterLib.cleanupInstallers(updateDir(), app.getVersion());
+    updaterLib.cleanupInstallers(
+      path.join(app.getPath('userData'), 'atualizacoes'), app.getVersion());
+  } catch (e) {
+    console.error('Limpeza de instaladores antigos falhou:', e && e.message);
+  }
   library = loadLibrary();
   if (library.settings && typeof library.settings.volume === 'number') {
     playback.volume = Math.min(100, Math.max(0, library.settings.volume));
     playback.muted = !!library.settings.muted;
+    playback.fadeIn = !!library.settings.fadeIn;
     if (playback.volume > 0) volumeBeforeMute = playback.volume;
   }
   createOperator();
@@ -1349,6 +1483,7 @@ app.whenReady().then(async () => {
     // estado atual (operador/celular podem ter mudado depois).
     const volume = playback.volume;
     const muted = playback.muted;
+    const fadeIn = playback.fadeIn;
     // A cópia do operador pode estar atrasada nas posições guardadas e
     // na leitura das pastas-fonte (quem atualiza é o processo principal):
     // preserva as daqui para não apagar "continuar de onde parei".
@@ -1380,7 +1515,7 @@ app.whenReady().then(async () => {
     library = ensureServices(ensureScreens(ensureBibleTab(next)));
     library.theme = theme;
     library.settings = {
-      ...(library.settings || {}), volume, muted,
+      ...(library.settings || {}), volume, muted, fadeIn,
       ...(streamingBrowser ? { streamingBrowser } : {}),
       ...(serviceOpenMode ? { serviceOpenMode } : {}),
       ...useSettings,
@@ -1516,12 +1651,12 @@ app.whenReady().then(async () => {
       title: 'Adicionar música ou filme deste computador',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Música ou filme', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'] },
+        { name: 'Música ou filme', extensions: ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'flac', 'aac', 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'] },
       ],
     });
     if (canceled || !filePaths.length) return [];
     fs.mkdirSync(filesDir(), { recursive: true });
-    const audioExts = ['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'];
+    const audioExts = ['.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.flac', '.aac'];
     return filePaths.map((filePath) => {
       const ext = path.extname(filePath).toLowerCase();
       const file = uid() + ext;
@@ -1551,9 +1686,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:check', () => checkForUpdates(true));
   ipcMain.handle('update:download', () => downloadUpdate());
   ipcMain.handle('update:install', () => installUpdate());
-  ipcMain.handle('update:open-folder', () => {
+  ipcMain.handle('update:open-folder', async () => {
     if (updateFile && fs.existsSync(updateFile)) shell.showItemInFolder(updateFile);
-    return updateFile || '';
+    else {
+      try { fs.mkdirSync(updateDir(), { recursive: true }); } catch { /* só abrir */ }
+      await shell.openPath(updateDir());
+    }
+    return updateFile || updateDir();
   });
   ipcMain.handle('preflight:status', () => preflightSnapshot());
   ipcMain.handle('preflight:run', () => runPreflight());

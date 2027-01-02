@@ -11,10 +11,11 @@
  *   P               tela preta
  *   F               fechar/abrir a projeção
  *   Q               mostrar/esconder a fila
+ *   ESC             fechar a tela de projeção
  */
 (function (root) {
   const HELP = 'Atalhos: Espaço = play/pause · ←/→ = ±10s · Shift+←/→ = anterior/próximo · ' +
-    'B = boas-vindas · P = tela preta · F = fechar/abrir projeção · Q = fila. ' +
+    'B = boas-vindas · P = tela preta · F = fechar/abrir projeção · Q = fila · ESC = fechar projeção. ' +
     'Não funcionam enquanto você digita numa busca ou campo.';
 
   function isTypingTarget(target) {
@@ -39,6 +40,7 @@
     if (key === 'ArrowRight') {
       return event.shiftKey ? { type: 'next' } : { type: 'seek', seconds: 10 };
     }
+    if (key === 'Escape') return { type: 'projection-close' };
     if (event.shiftKey) return null;
     switch (key.toLowerCase()) {
       case 'b': return { type: 'welcome' };

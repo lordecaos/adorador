@@ -68,9 +68,47 @@ function newerRelease(currentVersion, json) {
  */
 function friendlyInstallError(file) {
   return 'O Windows não deixou o Adorador abrir o instalador sozinho. ' +
-    'Nada se perdeu: abra o instalador manualmente neste caminho: ' + file +
-    ' — se o Windows pedir, toque em "Mais informações" e depois em ' +
+    'Nada se perdeu: abri a pasta Documentos\\Adorador para você — ' +
+    'clique duas vezes no instalador (' + file + '). ' +
+    'Se o Windows pedir, toque em "Mais informações" e depois em ' +
     '"Executar assim mesmo". Suas abas ficam salvas.';
+}
+
+// Pasta FÁCIL do instalador (pedido do Lucas): Documentos\Adorador,
+// nada de AppData escondida com subpastas para caçar.
+function installerDir(documentsDir, pathJoin) {
+  const join = pathJoin || ((...parts) => parts.join('\\'));
+  return join(documentsDir, 'Adorador');
+}
+
+// Versão embutida no nome do instalador ("Adorador.Setup.0.12.0.exe").
+function installerVersion(fileName) {
+  const m = String(fileName || '').match(/(\d+\.\d+\.\d+)\.exe$/i);
+  return m ? m[1] : null;
+}
+
+// Limpeza pós-instalação: só apaga instalador de versão JÁ instalada
+// (<= atual). Instalador de versão mais nova fica — pode ser uma
+// atualização baixada e ainda não instalada.
+function shouldCleanInstaller(fileName, currentVersion) {
+  if (!/\.exe$/i.test(fileName || '')) return false;
+  const v = installerVersion(fileName);
+  if (!v) return false;
+  return compareVersions(v, currentVersion) <= 0;
+}
+
+// Apaga instaladores já instalados de uma pasta. fs injetável p/ teste.
+function cleanupInstallers(dir, currentVersion, fsImpl) {
+  const fs = fsImpl || require('fs');
+  const path = require('path');
+  let removed = [];
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return removed; }
+  for (const name of names) {
+    if (!shouldCleanInstaller(name, currentVersion)) continue;
+    try { fs.unlinkSync(path.join(dir, name)); removed.push(name); } catch { /* em uso: fica */ }
+  }
+  return removed;
 }
 
 /**
@@ -84,7 +122,7 @@ function friendlyInstallError(file) {
  *    considera que abriu (processo destacado sem erro = rodando).
  * Devolve { ok, via: 'spawn'|'openPath'|null, file, message }.
  */
-async function launchInstaller({ file, spawnFn, openPathFn, quitFn, timeoutMs = 2500 }) {
+async function launchInstaller({ file, spawnFn, openPathFn, openFolderFn, quitFn, timeoutMs = 2500 }) {
   const tryOpenPath = async () => {
     try {
       const result = await openPathFn(file);
@@ -113,6 +151,10 @@ async function launchInstaller({ file, spawnFn, openPathFn, quitFn, timeoutMs = 
   if (!openedVia && await tryOpenPath()) openedVia = 'openPath';
 
   if (!openedVia) {
+    // Não abriu: abre a PASTA do instalador para a pessoa clicar
+    // (Documentos\Adorador, fácil de achar), em vez de só mostrar
+    // um caminho escondido para caçar na mão.
+    if (openFolderFn) { try { await openFolderFn(file); } catch { /* pasta é ajuda, não trava */ } }
     return { ok: false, via: null, file, message: friendlyInstallError(file) };
   }
   if (quitFn) quitFn();
@@ -127,4 +169,5 @@ async function launchInstaller({ file, spawnFn, openPathFn, quitFn, timeoutMs = 
 module.exports = {
   REPO, LATEST_URL, parseVersion, compareVersions, parseRelease, newerRelease,
   friendlyInstallError, launchInstaller,
+  installerDir, installerVersion, shouldCleanInstaller, cleanupInstallers,
 };

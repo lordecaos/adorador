@@ -33,8 +33,20 @@
   .hidden{display:none!important}
   #localScreen{padding:0;background:#000}
   #localVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-  #localAudio{position:relative;text-align:center;padding:6vh 8vw}
-  #localAudio .icon{font-size:10vw}
+  /* MP3 tocando: tela de apresentação do Adorador (não tela preta) */
+  #localAudio{position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:6vh 8vw;
+    background:radial-gradient(circle at 50% 32%,#1e3a8a,#020617 78%)}
+  #localAudio .icon{font-size:9vw;line-height:1}
+  #localAudio .brand{font-size:3vw;letter-spacing:.35em;text-transform:uppercase;color:#fbbf24;margin:2vh 0 0}
+  #localAudio h1{font-size:5vw;margin:1.5vh 0}
+  #localAudio p{font-size:2.2vw;color:#cbd5e1;margin:0}
+  #eq{display:flex;gap:.7vw;align-items:flex-end;height:7vh;margin-top:4vh}
+  #eq span{width:1.4vw;background:#f59e0b;border-radius:999px;height:25%}
+  #localAudio.playing #eq span{animation:eq 1s ease-in-out infinite alternate}
+  #eq span:nth-child(2){animation-delay:.15s}#eq span:nth-child(3){animation-delay:.3s}
+  #eq span:nth-child(4){animation-delay:.45s}#eq span:nth-child(5){animation-delay:.6s}
+  @keyframes eq{from{height:18%}to{height:100%}}
 </style>
 </head>
 <body>
@@ -64,9 +76,11 @@
 <section id="localScreen" class="screen hidden">
   <video id="localVideo" playsinline></video>
   <div id="localAudio" class="hidden">
-    <div class="icon">🎵</div>
-    <h1 id="localTitle" style="font-size:4.5vw"></h1>
-    <p style="font-size:2.2vw;color:#cbd5e1">Arquivo deste computador</p>
+    <div class="icon">🔥</div>
+    <p class="brand">Adorador</p>
+    <h1 id="localTitle"></h1>
+    <p>🎵 Tocando agora</p>
+    <div id="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
   </div>
 </section>
 <section id="black" class="screen hidden"></section>

@@ -164,6 +164,18 @@ function render() {
     projectionOpen ? 'Fechar projeção' : 'Abrir projeção');
   document.querySelector('#projectionCloseBtn').innerHTML = projHtml;
   document.querySelector('#controlProjectionBtn').querySelector('b').innerHTML = projHtml;
+  const fixedProj = document.querySelector('#fixedProjectionBtn');
+  if (fixedProj) fixedProj.innerHTML = projHtml;
+  const fadeInBtn = document.querySelector('#fadeInBtn');
+  if (fadeInBtn) {
+    fadeInBtn.setAttribute('aria-pressed', p.fadeIn ? 'true' : 'false');
+    fadeInBtn.textContent = p.fadeIn ? '↗ Entrada: ligada' : '↗ Entrada suave';
+  }
+  const fadeOutBtn = document.querySelector('#fadeOutBtn');
+  if (fadeOutBtn) {
+    fadeOutBtn.disabled = !!p.fadingOut;
+    fadeOutBtn.textContent = p.fadingOut ? '↘ Saindo…' : '↘ Saída suave';
+  }
   document.querySelector('#nextLine').textContent = p.next
     ? 'A seguir na fila: ' + p.next.title : '';
   const serviceNote = document.querySelector('#serviceNote');
@@ -384,9 +396,14 @@ function render() {
   if (q) {
     // Resultados IMEDIATOS logo abaixo do campo de busca (painel que
     // abre ali, sem rolar a página). Limpar/Esc fecha; tocar fecha.
-    const found = /^\d+$/.test(q)
-      ? filterEntries(tabs.flatMap(tabEntries), q)
-      : sortedEntries(filterEntries(tabs.flatMap(tabEntries), q));
+    // Prioriza a pasta/aba onde a pessoa está; as outras vêm depois.
+    const current = { tabId: tab ? tab.id : navTabId, groupId: group ? group.id : navGroupId };
+    const all = tabs.flatMap(tabEntries);
+    const found = window.AdoradorSearch
+      ? (/^\d+$/.test(q)
+        ? window.AdoradorSearch.rankEntries(all, q, current)
+        : window.AdoradorSearch.rankEntries(sortedEntries(all), q, current))
+      : filterEntries(all, q);
     resultsBox.innerHTML = '';
     const head = document.createElement('h2');
     head.innerHTML = iconLabel('search',
@@ -482,6 +499,9 @@ document.querySelectorAll('#bottomNav [data-view]').forEach((b) => {
 });
 document.querySelector('#controlQueueBtn').onclick = () => setView('fila');
 document.querySelector('#projectionCloseBtn').onclick = () => send({ type: 'projection-toggle' });
+document.querySelector('#fixedProjectionBtn').onclick = () => send({ type: 'projection-toggle' });
+document.querySelector('#fadeInBtn').onclick = () => send({ type: 'fade-in-toggle' });
+document.querySelector('#fadeOutBtn').onclick = () => send({ type: 'fade-out' });
 document.querySelector('#controlProjectionBtn').onclick = () => send({ type: 'projection-toggle' });
 document.querySelectorAll('[data-theme-choice]').forEach((b) => {
   b.onclick = () => {
