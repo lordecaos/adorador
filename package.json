@@ -18,7 +18,9 @@
       "oneClick": false,
       "shortcutName": "Adorador",
       "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico"
+      "uninstallerIcon": "assets/icon.ico",
+      "include": "build/installer.nsh",
+      "perMachine": true
     },
     "productName": "Adorador",
     "win": {
@@ -59,5 +61,5 @@
     "start": "electron .",
     "test": "node --check src/main.js && node --check src/preload.js && node --check src/lib/youtube.js && node --check src/lib/remote-server.js && node --check src/operator.js && node --check src/projection.js && node --check src/remote.js && node --check src/lib/groups.js && node --check src/lib/bible.js && node --check src/lib/playback.js && node --check src/lib/sort.js && node --check src/lib/folder.js && node --check src/lib/updater.js && node --check src/lib/themes.js && node --check src/lib/browser.js && node --check src/lib/backup.js && node --check src/lib/shortcuts.js && node test/smoke.js"
   },
-  "version": "0.9.0"
+  "version": "0.10.0"
 }

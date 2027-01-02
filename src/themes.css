@@ -1,10 +1,8 @@
-/* Temas do Adorador (v0.9.0) — variáveis compartilhadas entre a tela
-   do operador (PC) e o controle pelo celular. A troca é a classe/
-   data-theme no body; o layout de cada tela usa estas variáveis.
-   Mockups: opção 2 escura/clara (roxo moderno) e opção 5
-   (minimalista branco/preto). A projeção mantém visual próprio. */
-
-/* Moderna escura (padrão) */
+/* Temas do Adorador (v0.10.0) — compartilhado PC/celular.
+   Mantidos os temas da v0.9.0, cada um com clara e escura:
+   Moderna escura/clara e Minimalista clara/escura.
+   Acrescentados os temas fiéis às imagens aprovadas (opção 2 e
+   opção 5 dos mockups), também clara e escura. Projeção própria. */
 :root, body[data-theme="moderna-escura"]{
   --bg:#11131c; --sidebar:#171a26; --panel:#1c1f2e; --panel2:#262b3f;
   --text:#f0f2fa; --muted:#a5acc3; --accent:#7c3aed; --accent-soft:#a78bfa;
@@ -12,7 +10,6 @@
   --ok:#22c55e; --danger:#ef4444; --radius:14px; --radius-sm:10px;
   --shadow:0 14px 40px rgba(0,0,0,.45);
 }
-/* Moderna clara */
 body[data-theme="moderna-clara"]{
   --bg:#fafafd; --sidebar:#f3f0ff; --panel:#ffffff; --panel2:#ede9ff;
   --text:#2b2050; --muted:#6e6990; --accent:#7c3aed; --accent-soft:#7c3aed;
@@ -20,11 +17,44 @@ body[data-theme="moderna-clara"]{
   --ok:#16a34a; --danger:#dc2626; --radius:14px; --radius-sm:10px;
   --shadow:0 14px 40px rgba(80,60,160,.18);
 }
-/* Minimalista (tipo Spotify, opção 5): branco, preto, sem enfeite */
 body[data-theme="minimalista"]{
   --bg:#fcfcfa; --sidebar:#ffffff; --panel:#ffffff; --panel2:#f4f4f2;
   --text:#191919; --muted:#8c8c8c; --accent:#191919; --accent-soft:#191919;
   --accent-text:#ffffff; --onair:#f0f0ee; --border:#e7e7e3;
-  --ok:#191919; --danger:#b91c1c; --radius:6px; --radius-sm:4px;
-  --shadow:none;
+  --ok:#191919; --danger:#b91c1c; --radius:6px; --radius-sm:4px; --shadow:none;
+}
+body[data-theme="minimalista-escura"]{
+  --bg:#101010; --sidebar:#161616; --panel:#1b1b1b; --panel2:#242424;
+  --text:#f2f2f0; --muted:#a3a3a0; --accent:#f2f2f0; --accent-soft:#f2f2f0;
+  --accent-text:#101010; --onair:#2a2a28; --border:#333331;
+  --ok:#f2f2f0; --danger:#f87171; --radius:6px; --radius-sm:4px; --shadow:none;
+}
+/* Fiéis às imagens aprovadas — opção 2 (roxo, fundo quase preto,
+   busca em pílula, cartões de álbuns bem coloridos) */
+body[data-theme="imagem-moderna-escura"]{
+  --bg:#0d0e17; --sidebar:#12131f; --panel:#191b2a; --panel2:#1e2033;
+  --text:#f4f4fb; --muted:#9aa0b8; --accent:#7c3aed; --accent-soft:#a78bfa;
+  --accent-text:#ffffff; --onair:#2a2148; --border:#2c2f47;
+  --ok:#22c55e; --danger:#ef4444; --radius:14px; --radius-sm:12px;
+  --shadow:0 14px 40px rgba(0,0,0,.45);
+}
+body[data-theme="imagem-moderna-clara"]{
+  --bg:#f7f5fc; --sidebar:#efeaff; --panel:#ffffff; --panel2:#ffffff;
+  --text:#241a4d; --muted:#6e6990; --accent:#7c3aed; --accent-soft:#7c3aed;
+  --accent-text:#ffffff; --onair:#ede9ff; --border:#ddd6f5;
+  --ok:#16a34a; --danger:#dc2626; --radius:14px; --radius-sm:12px;
+  --shadow:0 14px 40px rgba(80,60,160,.16);
+}
+/* Opção 5 (minimalista da imagem: branco/preto, sem enfeite) */
+body[data-theme="imagem-minimalista-clara"]{
+  --bg:#fcfcfa; --sidebar:#ffffff; --panel:#ffffff; --panel2:#f4f4f2;
+  --text:#191919; --muted:#8c8c8c; --accent:#191919; --accent-soft:#191919;
+  --accent-text:#ffffff; --onair:#f0f0ee; --border:#e7e7e3;
+  --ok:#191919; --danger:#b91c1c; --radius:4px; --radius-sm:4px; --shadow:none;
+}
+body[data-theme="imagem-minimalista-escura"]{
+  --bg:#0a0a0a; --sidebar:#0a0a0a; --panel:#141414; --panel2:#1a1a1a;
+  --text:#f5f5f2; --muted:#9a9a94; --accent:#f5f5f2; --accent-soft:#f5f5f2;
+  --accent-text:#0a0a0a; --onair:#222220; --border:#2a2a28;
+  --ok:#f5f5f2; --danger:#f87171; --radius:4px; --radius-sm:4px; --shadow:none;
 }

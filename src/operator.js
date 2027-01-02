@@ -5,6 +5,7 @@ let activeTabId = null;
 let activeGroupId = null; // null = raiz da aba (cartões de álbuns + itens soltos)
 let editMode = false;
 let queueOpen = false; // fila recolhida por padrão, abre no botão
+const expandedTabIds = new Set(); // abas expansíveis: álbuns abertos no menu lateral
 let browseState = null; // página atual do YouTube dentro do programa
 let playback = { mode: 'welcome', item: null, tabId: null, groupId: null, index: -1 };
 
@@ -383,6 +384,18 @@ function render() {
     const label = document.createElement('span');
     label.textContent = tab.kind === 'bible' ? `📖 ${tab.name}` : `${tab.name} (${tabCount(tab)})`;
     el.appendChild(label);
+    if ((tab.groups || []).length) {
+      const expand = document.createElement('button');
+      expand.className = 'expand';
+      expand.textContent = expandedTabIds.has(tab.id) ? '▾' : '▸';
+      expand.title = expandedTabIds.has(tab.id) ? 'Fechar os álbuns desta aba' : 'Abrir os álbuns desta aba';
+      expand.onclick = (e) => {
+        e.stopPropagation();
+        expandedTabIds.has(tab.id) ? expandedTabIds.delete(tab.id) : expandedTabIds.add(tab.id);
+        render();
+      };
+      el.appendChild(expand);
+    }
     if (editMode && tab.kind !== 'bible') {
       const rename = document.createElement('button');
       rename.textContent = '✎';
@@ -443,6 +456,21 @@ function render() {
       };
     }
     tabs.appendChild(el);
+    if (expandedTabIds.has(tab.id) && (tab.groups || []).length) {
+      const albums = document.createElement('div');
+      albums.className = 'tabAlbums';
+      for (const g of tab.groups) {
+        const b = document.createElement('button');
+        b.textContent = `💿 ${g.name} (${groupCount(g)})`;
+        b.onclick = () => {
+          $('#globalSearch').value = '';
+          activeTabId = tab.id; activeGroupId = g.id; render();
+          refreshTabFolders(tab);
+        };
+        albums.appendChild(b);
+      }
+      tabs.appendChild(albums);
+    }
   }
   if (editMode) {
     const add = document.createElement('button');
@@ -800,7 +828,19 @@ function renderUpdateStatus(s) {
   } else {
     box.textContent = `Versão atual: v${s.current}. Ao abrir, o programa confere se saiu versão nova.`;
   }
-  if (s.state === 'available') status(`🔄 Tem versão nova do Adorador: v${s.version}. Veja em Atualizações.`);
+  // Banner acionável no topo: baixar/instalar ali mesmo, nada escondido.
+  const banner = $('#updateBanner');
+  const showBanner = ['available', 'downloading', 'downloaded'].includes(s.state);
+  banner.classList.toggle('hidden', !showBanner);
+  if (showBanner) {
+    $('#updateBannerText').textContent = s.state === 'available'
+      ? `🔄 Tem versão nova do Adorador: v${s.version}. Suas abas ficam salvas.`
+      : s.state === 'downloading' ? `⬇ Baixando a v${s.version}… ${s.percent || 0}%`
+      : `✅ v${s.version} baixada. Pronta para instalar.`;
+    $('#updateBannerDownload').classList.toggle('hidden', s.state !== 'available');
+    $('#updateBannerDownload').textContent = `⬇ Baixar a v${s.version} agora`;
+    $('#updateBannerInstall').classList.toggle('hidden', s.state !== 'downloaded');
+  }
 }
 
 async function init() {
@@ -872,6 +912,8 @@ $('#controlProjectionBtn').onclick = () => window.adorador.command({ type: 'proj
 $('#controlBtn').onclick = () => $('#controlPanel').classList.toggle('open');
 $('#updatesBtn').onclick = () => {
   $('#controlPanel').classList.add('open');
+  const sec = $('#updatesTitle').closest('details.section');
+  if (sec) sec.open = true;
   $('#updatesTitle').scrollIntoView({ behavior: 'smooth' });
 };
 $('#streamingBrowser').onchange = async (e) => {
@@ -899,6 +941,8 @@ document.addEventListener('keydown', (e) => {
   if (cmd.type === 'queue-toggle') { queueOpen = !queueOpen; render(); return; }
   window.adorador.command(cmd);
 });
+$('#updateBannerDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
+$('#updateBannerInstall').onclick = () => $('#updateInstall').click();
 $('#updateCheck').onclick = async () => renderUpdateStatus(await window.adorador.checkUpdates());
 $('#updateDownload').onclick = async () => renderUpdateStatus(await window.adorador.downloadUpdate());
 $('#updateInstall').onclick = async () => {

@@ -17,7 +17,7 @@
   /* Controle grande do que está tocando */
   #nowCard{background:var(--onair);border:1px solid var(--border);border-radius:var(--radius);
     padding:16px;margin:14px 0}
-  body[data-theme="minimalista"] #nowCard{background:var(--panel)}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] #nowCard{background:var(--panel)}
   #now{font-size:20px;font-weight:700;margin:0 0 2px}
   #nextLine{margin:0 0 8px}
   .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
@@ -26,7 +26,7 @@
   .controls button{padding:20px 6px;font-size:19px}
   button.primary{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
   .item{display:block;width:100%;text-align:left;margin-bottom:8px;background:var(--panel2)}
-  body[data-theme="minimalista"] .item{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] .item{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0}
   .item.onair{outline:2px solid var(--accent-soft);background:var(--onair)}
   .item small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
   .chips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
@@ -67,6 +67,18 @@
   .controlItem.hot{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
   .controlItem.hot small{color:var(--accent-text);opacity:.85}
   .themeChoice.active{outline:2px solid var(--accent-soft);font-weight:700}
+  details.section{border:1px solid var(--border);border-radius:var(--radius-sm);margin:0 0 12px;background:var(--panel)}
+  details.section>summary{cursor:pointer;padding:16px;font-weight:700;font-size:17px;list-style:none;display:flex;gap:8px}
+  details.section>summary::-webkit-details-marker{display:none}
+  details.section>summary::after{content:"▸";margin-left:auto;color:var(--muted)}
+  details.section[open]>summary::after{content:"▾"}
+  details.section>.sectionBody{padding:0 14px 14px}
+  .tabAlbums{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+  body[data-theme^="imagem-moderna"] .group{color:#fff;border:0}
+  body[data-theme^="imagem-moderna"] .group small{color:rgba(255,255,255,.85)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n+1){background:linear-gradient(160deg,#4c1d95,#be185d)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n+2){background:linear-gradient(160deg,#9a3412,#dc2626)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n){background:linear-gradient(160deg,#155e75,#059669)}
   /* Navegação inferior */
   #bottomNav{position:fixed;left:0;right:0;bottom:0;background:var(--sidebar);
     border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr);
@@ -75,7 +87,7 @@
     padding:8px 2px;border-radius:var(--radius-sm)}
   #bottomNav button .ic{display:block;font-size:22px;line-height:1.2}
   #bottomNav button.active{color:var(--accent-soft);font-weight:800}
-  body[data-theme="minimalista"] #bottomNav button.active{color:var(--text)}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] #bottomNav button.active{color:var(--text)}
 </style>
 </head>
 <body data-theme="moderna-escura">
@@ -128,6 +140,7 @@
   <button class="controlItem" data-cmd="welcome"><b>🖼️ Tela de boas-vindas</b><small>a imagem que você escolheu</small></button>
   <button class="controlItem" data-cmd="black"><b>⬛ Tela preta</b><small>apaga sem fechar</small></button>
   <button class="controlItem" id="controlQueueBtn"><b id="controlQueueTitle">⏭ Fila</b><small id="controlQueueSub">o que toca em seguida</small></button>
+<details class="section"><summary>📺 Serviços de streaming</summary><div class="sectionBody">
   <h3>📺 Serviços de streaming</h3>
   <div class="chips" id="serviceChips"></div>
   <p class="muted">Prime Video e HBO Max: abra <b>no navegador</b> (recomendado),
@@ -143,15 +156,25 @@
       <option value="system">Navegador padrão do sistema</option>
     </select></label>
   <p class="muted" id="browsersFound"></p>
+</div></details>
+<details class="section"><summary>🖼️ Telas de espera</summary><div class="sectionBody">
   <h3>🖼️ Telas de espera</h3>
   <div class="chips" id="screenChips"></div>
-  <h3>🎨 Temas</h3>
+</div></details>
+  <details class="section"><summary>🎨 Temas</summary><div class="sectionBody">
   <div class="chips" id="themeChoices">
     <button class="chip themeChoice" data-theme-choice="moderna-escura">🌙 Moderna escura</button>
     <button class="chip themeChoice" data-theme-choice="moderna-clara">☀️ Moderna clara</button>
-    <button class="chip themeChoice" data-theme-choice="minimalista">◐ Minimalista</button>
+    <button class="chip themeChoice" data-theme-choice="minimalista">◐ Minimalista clara</button>
+    <button class="chip themeChoice" data-theme-choice="minimalista-escura">◑ Minimalista escura</button>
+    <button class="chip themeChoice" data-theme-choice="imagem-moderna-escura">🖼️ Moderna da imagem escura</button>
+    <button class="chip themeChoice" data-theme-choice="imagem-moderna-clara">🖼️ Moderna da imagem clara</button>
+    <button class="chip themeChoice" data-theme-choice="imagem-minimalista-clara">🖼️ Minimalista da imagem clara</button>
+    <button class="chip themeChoice" data-theme-choice="imagem-minimalista-escura">🖼️ Minimalista da imagem escura</button>
   </div>
-  <p class="muted">O tema vale no celular e no computador.</p>
+  <p class="muted">Cada tema tem versão clara e escura. O tema vale no celular e no computador.</p>
+  </div></details>
+<details class="section"><summary>⚙ Configurações</summary><div class="sectionBody">
   <h3>⚙ Configurações</h3>
   <p class="muted">Organização da lista (vale no PC também):</p>
   <select id="sortMode" title="Como organizar a lista">
@@ -163,10 +186,13 @@
   </select>
   <p class="muted">Editar abas/álbuns, importar, exportar e o QR Code ficam
     no computador, em ⚙ Configurações.</p>
+</div></details>
+<details class="section"><summary>🔄 Atualizações</summary><div class="sectionBody">
   <h3>🔄 Atualizações</h3>
   <p class="muted" id="updateStatusRemote">—</p>
   <button id="updateCheckBtn">Verificar atualizações</button>
   <p class="muted">Baixar e instalar a atualização é no computador.</p>
+</div></details>
 </section>
 
 <section id="homeSection">

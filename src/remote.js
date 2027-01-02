@@ -14,6 +14,7 @@ let navGroupId = null;
 let lastState = null;
 let queueOpen = false; // fila recolhida; abre no botão
 let currentView = 'inicio'; // inicio | buscar | fila | controle
+const expandedTabIds = new Set(); // abas expansíveis no celular
 
 // Navegação inferior: Início/Buscar/Fila/Controle. A busca fica sempre
 // no topo; "Buscar" só leva o dedo até ela e mostra os resultados.
@@ -268,9 +269,30 @@ function render() {
   for (const t of tabs) {
     const b = document.createElement('button');
     b.className = 'chip' + (tab && t.id === tab.id ? ' active' : '');
-    b.textContent = t.name;
-    b.onclick = () => { document.querySelector('#search').value = ''; navTabId = t.id; navGroupId = null; render(); };
+    b.textContent = t.name + ((t.groups || []).length ? (expandedTabIds.has(t.id) ? ' ▾' : ' ▸') : '');
+    b.onclick = () => {
+      document.querySelector('#search').value = '';
+      if (navTabId === t.id && (t.groups || []).length) {
+        expandedTabIds.has(t.id) ? expandedTabIds.delete(t.id) : expandedTabIds.add(t.id);
+      } else if ((t.groups || []).length) expandedTabIds.add(t.id);
+      navTabId = t.id; navGroupId = null; render();
+    };
     chips.appendChild(b);
+  }
+  const oldAlbums = document.querySelector('#tabAlbums');
+  if (oldAlbums) oldAlbums.remove();
+  if (tab && expandedTabIds.has(tab.id) && (tab.groups || []).length && !group) {
+    const albums = document.createElement('div');
+    albums.id = 'tabAlbums';
+    albums.className = 'tabAlbums';
+    for (const g of tab.groups) {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = '💿 ' + g.name;
+      b.onclick = () => { navGroupId = g.id; render(); };
+      albums.appendChild(b);
+    }
+    chips.after(albums);
   }
 
   const q = document.querySelector('#search').value.trim().toLowerCase();

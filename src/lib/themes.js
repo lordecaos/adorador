@@ -11,7 +11,12 @@
   const THEMES = [
     { id: 'moderna-escura', name: 'Moderna escura', hint: 'Roxo escuro, para o culto à noite' },
     { id: 'moderna-clara', name: 'Moderna clara', hint: 'Lilás claro, fácil de ler de dia' },
-    { id: 'minimalista', name: 'Minimalista', hint: 'Branco e preto, sem enfeite' },
+    { id: 'minimalista', name: 'Minimalista clara', hint: 'Branco e preto, sem enfeite' },
+    { id: 'minimalista-escura', name: 'Minimalista escura', hint: 'Preto e branco, sem enfeite' },
+    { id: 'imagem-moderna-escura', name: 'Moderna da imagem escura', hint: 'Fiel à imagem aprovada (opção 2)' },
+    { id: 'imagem-moderna-clara', name: 'Moderna da imagem clara', hint: 'Fiel à imagem aprovada (opção 2 clara)' },
+    { id: 'imagem-minimalista-clara', name: 'Minimalista da imagem clara', hint: 'Fiel à imagem aprovada (opção 5)' },
+    { id: 'imagem-minimalista-escura', name: 'Minimalista da imagem escura', hint: 'Opção 5 em preto e branco' },
   ];
 
   // Biblioteca antiga tinha theme 'dark'/'light': migra sem perder a
@@ -27,7 +32,10 @@
     if (doc && doc.body) {
       doc.body.dataset.theme = id;
       doc.body.classList.remove(
-        'theme-moderna-escura', 'theme-moderna-clara', 'theme-minimalista', 'light');
+        'theme-moderna-escura', 'theme-moderna-clara', 'theme-minimalista',
+        'theme-minimalista-escura', 'theme-imagem-moderna-escura',
+        'theme-imagem-moderna-clara', 'theme-imagem-minimalista-clara',
+        'theme-imagem-minimalista-escura', 'light');
       doc.body.classList.add('theme-' + id);
     }
     return id;

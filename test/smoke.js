@@ -232,9 +232,12 @@ assert.strictEqual(pickAddress(['100.74.88.75']), '100.74.88.75');
   assert.ok(playbackLib.ended(st2, st2.playSeq, listFor));
   assert.strictEqual(st2.mode, 'welcome', 'depois do último da fila, boas-vindas');
 }
-// Temas: três opções, migração do claro/escuro antigo.
+// Temas v0.10.0: mantidos os da v0.9.0, cada um clara/escura, mais os
+// fiéis às imagens aprovadas (opção 2 e 5), também clara/escura.
 assert.deepStrictEqual(themesLib.THEMES.map((t) => t.id),
-  ['moderna-escura', 'moderna-clara', 'minimalista']);
+  ['moderna-escura', 'moderna-clara', 'minimalista', 'minimalista-escura',
+   'imagem-moderna-escura', 'imagem-moderna-clara',
+   'imagem-minimalista-clara', 'imagem-minimalista-escura']);
 assert.strictEqual(themesLib.normalizeTheme('dark'), 'moderna-escura');
 assert.strictEqual(themesLib.normalizeTheme('light'), 'moderna-clara');
 assert.strictEqual(themesLib.normalizeTheme('minimalista'), 'minimalista');
@@ -493,7 +496,7 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
   // v0.9.0: temas, fechar projeção, boas-vindas no fim, navegador do
   // streaming, resume visível, backup e atalhos — sem perder recursos.
   const themesCss = readSrc('src/themes.css');
-  for (const id of ['moderna-escura', 'moderna-clara', 'minimalista']) {
+  for (const id of themesLib.THEMES.map((t) => t.id)) {
     assert.ok(themesCss.includes(`body[data-theme="${id}"]`), 'tema no CSS compartilhado: ' + id);
     assert.ok(operatorHtml.includes(`data-theme-choice="${id}"`), 'tema no PC: ' + id);
     assert.ok(remoteHtml.includes(`data-theme-choice="${id}"`), 'tema no celular: ' + id);
@@ -536,6 +539,25 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
   assert.ok(operatorJs.includes('AdoradorShortcuts.shortcutForEvent')
     && operatorHtml.includes('shortcutHelp'), 'atalhos de teclado documentados no operador');
   assert.ok(mainJs.includes("type === 'theme'"), 'tema salvo e refletido PC/celular');
+  // v0.10.0: abas expansíveis, banner de atualização acionável,
+  // firewall no instalador e ajuda do ponto de acesso do PC.
+  assert.ok(operatorHtml.includes('details class="section"') && remoteHtml.includes('details class="section"'),
+    'seções expansíveis no PC e no celular');
+  assert.ok(operatorJs.includes('expandedTabIds') && operatorJs.includes('tabAlbums'),
+    'aba expansível abre os álbuns no menu lateral (PC)');
+  assert.ok(remote.includes('expandedTabIds') && remote.includes('tabAlbums'),
+    'aba expansível abre os álbuns no celular');
+  assert.ok(operatorHtml.includes('id="updateBanner"') && operatorHtml.includes('id="updateBannerDownload"')
+    && operatorJs.includes("$('#updateBannerDownload').onclick"),
+    'banner de atualização acionável no topo');
+  assert.ok(operatorHtml.includes('Ponto de acesso móvel') && operatorHtml.includes('isolamento'),
+    'ajuda celular não alcança PC: hotspot do PC e isolamento de rede');
+  const pkg = JSON.parse(readSrc('package.json'));
+  assert.strictEqual(pkg.version, '0.10.0');
+  assert.strictEqual(pkg.build.nsis.include, 'build/installer.nsh');
+  const installerNsh = readSrc('build/installer.nsh');
+  assert.ok(installerNsh.includes('localport=4780') && installerNsh.includes('customInstall'),
+    'instalador libera firewall porta 4780 automaticamente');
   const themesServed = await (await fetch(base + '/themes.css')).text();
   assert.ok(themesServed.includes('minimalista'), 'temas servidos para o celular');
   server.close();

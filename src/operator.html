@@ -21,7 +21,7 @@
   .tab button{padding:1px 7px;border-radius:6px;font-size:12px;line-height:1.5}
   .tab .del:hover{background:var(--danger);color:#fff;border-color:var(--danger)}
   .tab.active{background:var(--accent);color:var(--accent-text);font-weight:700}
-  body[data-theme="minimalista"] .tab.active{background:transparent;color:var(--text);
+  body[data-theme^="minimalista"] .tab.active,body[data-theme^="imagem-minimalista"] .tab.active{background:transparent;color:var(--text);
     border-bottom:3px solid var(--text);border-radius:0}
   .tab{cursor:grab}.tab.dragging{opacity:.45}.tab.dragover{outline:2px dashed var(--accent-soft)}
   #sidebar .sideLabel{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.06em;
@@ -38,7 +38,7 @@
   button:hover{border-color:var(--accent-soft)}
   button.primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent);font-weight:700}
   button.editing{background:var(--ok);color:#fff;border-color:var(--ok);font-weight:700}
-  body[data-theme="minimalista"] button.editing{color:#fff}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] button.editing{color:#fff}
   input,textarea{background:var(--panel2);color:var(--text);border:1px solid var(--border);
     border-radius:var(--radius-sm);padding:9px;font-size:14px}
   select{background:var(--panel2);color:var(--text);border:1px solid var(--border);
@@ -46,12 +46,12 @@
   main{grid-area:main;overflow:auto;padding:4px 18px 18px;min-width:0}
   #controlPanel{grid-area:control;overflow:auto;margin:4px 18px 18px 0}
   .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px}
-  body[data-theme="minimalista"] .panel{border-color:var(--border)}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] .panel{border-color:var(--border)}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.row input{flex:1;min-width:180px}
   .items{display:flex;flex-direction:column;gap:8px}
   .item{display:flex;gap:10px;align-items:center;background:var(--panel2);
     border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px}
-  body[data-theme="minimalista"] .item{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0}
+  body[data-theme^="minimalista"],body[data-theme^="imagem-minimalista"] .item{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0}
   .item img{width:96px;height:54px;object-fit:cover;border-radius:6px;background:#000}
   .item .t{flex:1;min-width:0}.item .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .item small{color:var(--muted)} .item.onair{background:var(--onair);outline:2px solid var(--accent-soft)}
@@ -110,6 +110,36 @@
   .queueItem .grip{color:var(--muted);flex:0 0 auto}
   .serviceRow{display:flex;gap:8px;align-items:center;margin-bottom:6px}
   .serviceRow .open{flex:1;text-align:left}
+  /* Abas/seções expansíveis (v0.10.0): clica e abre as opções */
+  details.section{border:1px solid var(--border);border-radius:var(--radius-sm);
+    margin:0 0 10px;background:var(--panel)}
+  details.section>summary{cursor:pointer;padding:12px 14px;font-weight:700;
+    list-style:none;display:flex;align-items:center;gap:8px}
+  details.section>summary::-webkit-details-marker{display:none}
+  details.section>summary::after{content:"▸";margin-left:auto;color:var(--muted)}
+  details.section[open]>summary::after{content:"▾"}
+  details.section>.sectionBody{padding:0 14px 14px}
+  #sidebar details.section{background:transparent;border:0;margin:0}
+  #sidebar details.section>summary{padding:10px 4px 4px;color:var(--muted);
+    font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+  #sidebar details.section>.sectionBody{padding:0;display:flex;flex-direction:column;gap:6px}
+  .tabAlbums{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px 14px}
+  .tabAlbums button{text-align:left;background:transparent;border:0;color:var(--muted);padding:7px 10px}
+  .tabAlbums button:hover{color:var(--text);border-color:transparent;background:var(--panel2)}
+  .tab .expand{margin-left:auto}
+  /* Cartões de álbuns coloridos como nas imagens aprovadas */
+  body[data-theme^="imagem-moderna"] .group{color:#fff;border:0;overflow:hidden}
+  body[data-theme^="imagem-moderna"] .group small{color:rgba(255,255,255,.85)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n+1){background:linear-gradient(160deg,#4c1d95,#be185d)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n+2){background:linear-gradient(160deg,#9a3412,#dc2626)}
+  body[data-theme^="imagem-moderna"] .groups .group:nth-child(3n){background:linear-gradient(160deg,#155e75,#059669)}
+  body[data-theme^="imagem-moderna"] .group img{opacity:.92}
+  /* Banner de atualização acionável no topo (nada escondido) */
+  #updateBanner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    background:var(--accent);color:var(--accent-text);border-radius:var(--radius);
+    padding:12px 16px;margin:0 0 14px;font-weight:700}
+  #updateBanner button{background:var(--accent-text);color:var(--accent);border:0;font-weight:800;padding:10px 16px}
+  body[data-theme^="minimalista"] #updateBanner button,body[data-theme^="imagem-minimalista"] #updateBanner button{color:var(--accent-text);background:var(--text)}
   @media (max-width:1020px){
     #app{grid-template-columns:200px minmax(0,1fr);grid-template-areas:"sidebar header" "sidebar main" "sidebar player"}
     #controlPanel{position:fixed;top:0;right:0;bottom:0;width:min(360px,92vw);z-index:40;margin:0;
@@ -123,19 +153,28 @@
 <aside id="sidebar">
   <p class="brand">🔥 Adorador</p>
   <p class="brandSub">Operador (controle)</p>
+  <details class="section" open><summary>📚 Biblioteca</summary><div class="sectionBody">
   <nav class="tabs" id="tabs"></nav>
-  <p class="sideLabel">Controle</p>
+  </div></details>
+  <details class="section" open><summary>◉ Controle</summary><div class="sectionBody">
   <button id="controlBtn">◉ Controle da projeção</button>
   <button id="projectionCloseBtn">✕ Fechar projeção</button>
   <button id="settingsBtn" title="Editar abas, álbuns e compartilhar configuração">⚙ Configurações</button>
   <button id="updatesBtn">🔄 Atualizações</button>
-  <p class="sideLabel">Temas</p>
+  </div></details>
+  <details class="section"><summary>🎨 Temas</summary><div class="sectionBody">
   <div id="themeChoices">
     <button class="themeChoice" data-theme-choice="moderna-escura">🌙 Moderna escura</button>
     <button class="themeChoice" data-theme-choice="moderna-clara">☀️ Moderna clara</button>
-    <button class="themeChoice" data-theme-choice="minimalista">◐ Minimalista</button>
+    <button class="themeChoice" data-theme-choice="minimalista">◐ Minimalista clara</button>
+    <button class="themeChoice" data-theme-choice="minimalista-escura">◑ Minimalista escura</button>
+    <button class="themeChoice" data-theme-choice="imagem-moderna-escura">🖼️ Moderna da imagem escura</button>
+    <button class="themeChoice" data-theme-choice="imagem-moderna-clara">🖼️ Moderna da imagem clara</button>
+    <button class="themeChoice" data-theme-choice="imagem-minimalista-clara">🖼️ Minimalista da imagem clara</button>
+    <button class="themeChoice" data-theme-choice="imagem-minimalista-escura">🖼️ Minimalista da imagem escura</button>
   </div>
-  <p class="muted">O tema escolhido aqui vale também no celular.</p>
+  <p class="muted">Cada tema tem versão clara e escura. O tema escolhido aqui vale também no celular.</p>
+  </div></details>
   <p class="muted" id="shortcutHelp"></p>
 </aside>
 <header>
@@ -144,6 +183,11 @@
   <button id="projectionBtn" class="primary">🖥️ Abrir projeção</button>
 </header>
 <main>
+  <div id="updateBanner" class="hidden" role="alert">
+    <span id="updateBannerText">🔄 Tem versão nova do Adorador.</span>
+    <button id="updateBannerDownload">⬇ Baixar agora</button>
+    <button id="updateBannerInstall" class="hidden">Instalar e reiniciar</button>
+  </div>
   <section class="panel">
     <div class="crumb hidden" id="crumb">
       <button id="backBtn">⬅ Voltar</button>
@@ -213,6 +257,7 @@
       <button data-cmd="black">⬛ Tela preta</button>
       <button id="controlProjectionBtn">✕ Fechar projeção</button>
     </div>
+<details class="section"><summary>⏭ Fila de reprodução</summary><div class="sectionBody">
     <div id="queuePanel">
       <button class="queueHead" id="queueToggle" title="Mostrar/esconder a fila">
         <b id="queueTitle">⏭ Fila de reprodução</b><span class="sp" style="flex:1"></span><span id="queueArrow">▸</span>
@@ -226,12 +271,15 @@
         <p class="muted">Arraste um item da fila para mudar a ordem. Quando a fila acaba, a projeção volta para as boas-vindas.</p>
       </div>
     </div>
+</div></details>
+<details class="section"><summary>🖼️ Telas de espera</summary><div class="sectionBody">
     <div id="screensPanel">
       <h3>🖼️ Telas de espera</h3>
       <div id="screenList"></div>
       <p class="muted">Tela de boas-vindas e outras telas para projetar entre os momentos
         do culto. Em ⚙ Configurações dá para criar telas e colocar imagem ou vídeo de fundo.</p>
     </div>
+</div></details>
     <div id="settingsPanel" class="hidden">
       <hr>
       <h3>💾 Compartilhar minhas abas</h3>
@@ -248,6 +296,7 @@
         (mantém as 10 mais recentes, sem apagar nada seu).</p>
       <p class="muted" id="shortcutHelpSettings"></p>
     </div>
+<details class="section"><summary>📺 Serviços de streaming</summary><div class="sectionBody">
     <hr>
     <h3>📺 Serviços de streaming</h3>
     <div id="serviceList"></div>
@@ -272,6 +321,8 @@
       espelha a tela, mas Prime/HBO podem recusar o vídeo: Widevine).
       No navegador, o celular fecha o serviço; pause e volume são no
       próprio navegador. Não é defeito da sua conta.</p>
+</div></details>
+<details class="section"><summary>▶️ YouTube dentro do programa</summary><div class="sectionBody">
     <hr>
     <h3>▶️ YouTube dentro do programa</h3>
     <p class="muted" id="browseNow">Abra o YouTube aqui dentro, ache o vídeo ou a
@@ -286,6 +337,8 @@
       <button id="browseAddVideo">➕ Adicionar vídeo atual</button>
       <button id="browseAddPlaylist">➕ Adicionar playlist como álbum</button>
     </div>
+</div></details>
+<details class="section"><summary>▶️ YouTube Premium e anúncios</summary><div class="sectionBody">
     <hr>
     <h3>▶️ YouTube Premium e anúncios</h3>
     <p class="muted" id="ytStatus">Conferindo a conta do YouTube…</p>
@@ -299,6 +352,8 @@
       (listas tipo Brave/uBlock)</label><br>
       Ajuda bastante, mas não garante tirar todos os anúncios do YouTube.
       Se algum vídeo não tocar, desligue aqui e tente de novo.</p>
+</div></details>
+<details class="section"><summary>🔄 Atualizações</summary><div class="sectionBody">
     <hr>
     <h3 id="updatesTitle">🔄 Atualizações</h3>
     <p class="muted" id="updateStatus">Conferindo a versão…</p>
@@ -311,11 +366,24 @@
       A atualização instala por cima e suas abas ficam salvas. Como o programa
       ainda não tem assinatura digital paga, o Windows pode pedir
       <b>Mais informações → Executar assim mesmo</b>.</p>
+</div></details>
+<details class="section" open id="remoteSection"><summary>📱 Controlar pelo celular</summary><div class="sectionBody">
     <hr>
     <h3>📱 Controlar pelo celular</h3>
     <p class="muted">Celular e PC na mesma rede Wi-Fi da igreja. Escaneie o QR Code:</p>
     <img id="qr" alt="QR Code do controle pelo celular">
     <p id="remoteUrl" class="muted" style="text-align:center;word-break:break-all"></p>
+    <details class="section"><summary>❓ Celular não abre o controle?</summary><div class="sectionBody">
+    <p class="muted"><b>Confira:</b> celular e PC na <b>mesma rede Wi-Fi</b>, Adorador aberto no PC e o endereço acima é o IP atual deste PC. Se o Wi-Fi da igreja isola os aparelhos uns dos outros (comum em rede de visitante), o celular não alcança o PC mesmo na mesma rede.</p>
+    <p class="muted"><b>Contorno sem dados móveis — ponto de acesso do PC:</b></p>
+    <ol class="muted">
+      <li>No PC: <b>Configurações → Rede e Internet → Ponto de acesso móvel</b> e ligue a chave (o PC compartilha o Wi-Fi que já recebe, continua com internet).</li>
+      <li>No celular, conecte no Wi-Fi novo que o PC criou (nome e senha aparecem nessa tela).</li>
+      <li>Volte aqui: o QR Code e o IP mudam — escaneie o QR novo.</li>
+    </ol>
+    <p class="muted">O instalador já libera o firewall (porta 4780) automaticamente. Se ainda assim não abrir, desligar o “isolamento de cliente/AP” no roteador também resolve.</p>
+    </div></details>
+</div></details>
 </aside>
 <footer id="playerBar">
   <div id="nowBox">
