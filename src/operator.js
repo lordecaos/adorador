@@ -1106,30 +1106,109 @@ $('#exportConfig').onclick = async () => {
     }
   } catch (e) { status('❌ ' + e.message); }
 };
+// Importação seletiva: checkbox por aba/álbum e, em duplicado,
+// manter o meu / importar como cópia / substituir.
+function askImportSelection(config) {
+  return new Promise((resolve) => {
+    const plan = window.AdoradorImport.planImport(library, config);
+    const list = $('#importList');
+    list.innerHTML = '';
+    const dupSelect = () => {
+      const sel = document.createElement('select');
+      sel.innerHTML = '<option value="keep">Já existe: manter o meu</option>' +
+        '<option value="copy">Importar como cópia (versão diferente)</option>' +
+        '<option value="replace">Substituir o meu pelo do arquivo</option>';
+      return sel;
+    };
+    const rows = plan.map((tabPlan) => {
+      const box = document.createElement('div');
+      box.className = 'importTab';
+      const head = document.createElement('label');
+      const tabCheck = document.createElement('input');
+      tabCheck.type = 'checkbox'; tabCheck.checked = true;
+      head.append(tabCheck, document.createTextNode(' Aba: ' + tabPlan.name));
+      box.appendChild(head);
+      let tabAction = null;
+      if (tabPlan.duplicate) {
+        const warn = document.createElement('span');
+        warn.className = 'dupWarn';
+        warn.textContent = ` ⚠️ Já existe uma aba "${tabPlan.name}"`;
+        box.appendChild(warn);
+        tabAction = dupSelect();
+        box.appendChild(tabAction);
+      }
+      const groupRows = tabPlan.groups.map((g) => {
+        const row = document.createElement('div');
+        row.className = 'importGroup';
+        const label = document.createElement('label');
+        const check = document.createElement('input');
+        check.type = 'checkbox'; check.checked = true;
+        label.append(check, document.createTextNode(' 💿 ' + g.name));
+        row.appendChild(label);
+        let action = null;
+        if (g.duplicate) {
+          const warn = document.createElement('span');
+          warn.className = 'dupWarn';
+          warn.textContent = `⚠️ Já existe "${g.name}"`;
+          row.appendChild(warn);
+          action = dupSelect();
+          row.appendChild(action);
+        }
+        box.appendChild(row);
+        return { groupIndex: g.groupIndex, check, action };
+      });
+      list.appendChild(box);
+      return { tabIndex: tabPlan.tabIndex, tabCheck, tabAction, groupRows };
+    });
+    $('#importScreens').checked = false;
+    $('#importTheme').checked = false;
+    $('#importDialog').classList.remove('hidden');
+    const done = (value) => {
+      $('#importOk').onclick = null;
+      $('#importCancel').onclick = null;
+      $('#importDialog').classList.add('hidden');
+      resolve(value);
+    };
+    $('#importCancel').onclick = () => done(null);
+    $('#importOk').onclick = () => done({
+      selections: rows.map((r) => ({
+        tabIndex: r.tabIndex,
+        include: r.tabCheck.checked,
+        action: r.tabAction ? r.tabAction.value : 'keep',
+        groups: r.groupRows.map((g) => ({
+          groupIndex: g.groupIndex,
+          include: g.check.checked,
+          action: g.action ? g.action.value : 'keep',
+        })),
+      })),
+      screens: $('#importScreens').checked,
+      theme: $('#importTheme').checked,
+    });
+  });
+}
 $('#importConfig').onclick = async () => {
   try {
     const config = await window.adorador.importConfig();
     if (!config) return;
-    const total = config.tabs.reduce((n, t) =>
-      n + t.items.length + (t.groups || []).reduce((m, g) => m + groupCount(g), 0), 0);
-    if (!confirm(
-      `Importar ${config.tabs.length} aba(s) com ${total} item(ns)?\n\n` +
-      'Isso SUBSTITUI suas abas atuais pelas do arquivo. ' +
-      'Se quiser guardar as suas, cancele e exporte antes.')) return;
-    library = config;
+    const choice = await askImportSelection(config);
+    if (!choice) return;
+    library = window.AdoradorImport.applyImport(library, config, choice.selections, uid);
+    if (choice.screens && Array.isArray(config.screens) && config.screens.length) {
+      library.screens = config.screens;
+    }
     if (!Array.isArray(library.screens) || !library.screens.length) {
-    library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
-  }
-  $('#sortMode').value = sortMode();
-  activeTabId = library.tabs[0].id;
+      library.screens = [{ id: 'welcome', name: 'Boas-vindas', title: 'Adorador', text: 'Sejam bem-vindos à casa do Senhor', media: null }];
+    }
+    $('#sortMode').value = sortMode();
+    activeTabId = library.tabs[0].id;
     activeGroupId = null;
-    const importedTheme = library.theme;
-    const importedBrowser = library.settings && library.settings.streamingBrowser;
     await save();
-    if (importedTheme) await window.adorador.command({ type: 'theme', theme: importedTheme });
-    if (importedBrowser) await window.adorador.command({ type: 'streaming-browser', browser: importedBrowser });
+    if (choice.theme && config.theme) {
+      library.theme = config.theme;
+      await window.adorador.command({ type: 'theme', theme: config.theme });
+    }
     render();
-    status('✅ Configuração importada: suas abas agora são as do arquivo.');
+    status('✅ Importação concluída do jeito que você selecionou. Suas abas que não foram substituídas continuam aqui.');
   } catch (e) { status('❌ ' + e.message); }
 };
 // Atualizar álbum: reimporta a playlist de origem somando só os vídeos

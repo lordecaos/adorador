@@ -109,6 +109,10 @@
   .queueItem{cursor:grab}.queueItem.dragging{opacity:.45}.queueItem.dragover{outline:2px dashed var(--accent-soft)}
   .queueItem .grip{color:var(--muted);flex:0 0 auto}
   .serviceRow{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+  .importTab{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:10px}
+  .importTab label{font-weight:700}
+  .importGroup{margin:6px 0 0 26px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .dupWarn{color:var(--danger);font-weight:700;font-size:13px}
   .serviceRow .open{flex:1;text-align:left}
   /* Abas/seções expansíveis (v0.10.0): clica e abre as opções */
   details.section{border:1px solid var(--border);border-radius:var(--radius-sm);
@@ -432,7 +436,23 @@
     </div>
   </div>
 </div>
+<div id="importDialog" class="overlay hidden">
+  <div class="box" style="width:min(640px,94vw);max-height:92vh;overflow:auto">
+    <h3>📥 Importar configuração — escolha o que entra</h3>
+    <p class="muted">Marque as abas e álbuns que quer importar. Nada seu é apagado:
+      quando já existe algo com o mesmo nome, você escolhe manter o seu,
+      importar como cópia ou substituir.</p>
+    <div id="importList"></div>
+    <p><label><input type="checkbox" id="importScreens"> Importar também as telas de espera</label><br>
+    <label><input type="checkbox" id="importTheme"> Usar o tema do arquivo</label></p>
+    <div class="actions">
+      <button id="importCancel" type="button">Cancelar</button>
+      <button id="importOk" type="button" class="primary">Importar selecionados</button>
+    </div>
+  </div>
+</div>
 <script src="lib/themes.js"></script>
+<script src="lib/import-config.js"></script>
 <script src="lib/shortcuts.js"></script>
 <script src="lib/groups.js"></script>
 <script src="lib/sort.js"></script>

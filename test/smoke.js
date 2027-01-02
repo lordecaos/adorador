@@ -8,6 +8,7 @@ const playbackLib = require('../src/lib/playback');
 const sortLib = require('../src/lib/sort');
 const folderLib = require('../src/lib/folder');
 const themesLib = require('../src/lib/themes');
+const importLib = require('../src/lib/import-config');
 const browserLib = require('../src/lib/browser');
 const backupLib = require('../src/lib/backup');
 const shortcutsLib = require('../src/lib/shortcuts');
@@ -558,6 +559,37 @@ assert.strictEqual(themesLib.normalizeTheme('lixo'), 'moderna-escura');
   const installerNsh = readSrc('build/installer.nsh');
   assert.ok(installerNsh.includes('localport=4780') && installerNsh.includes('customInstall'),
     'instalador libera firewall porta 4780 automaticamente');
+  // Importação seletiva com duplicado (Adoradores 4).
+  {
+    let n = 0; const uid2 = () => 'id' + (++n);
+    const current = { tabs: [{ id: 't1', name: 'Sábado', items: [], groups: [
+      { id: 'g1', name: 'Adoradores 4', items: [{ id: 'i1', title: 'Minha' }], groups: [] }] }] };
+    const imported = { tabs: [{ id: 'x', name: 'Sábado', items: [], groups: [
+      { id: 'y', name: 'Adoradores 4', items: [{ id: 'i2', title: 'Deles' }], groups: [] },
+      { id: 'z', name: 'Novo Álbum', items: [], groups: [] }] },
+      { id: 'w', name: 'Domingo', items: [], groups: [] }] };
+    const plan = importLib.planImport(current, imported);
+    assert.strictEqual(plan[0].duplicate, true);
+    assert.strictEqual(plan[0].groups[0].duplicate, true);
+    assert.strictEqual(plan[0].groups[1].duplicate, false);
+    const sel = (action, includeDomingo = true) => ([
+      { tabIndex: 0, include: true, action: 'keep', groups: [
+        { groupIndex: 0, include: true, action }, { groupIndex: 1, include: true, action: 'keep' }] },
+      { tabIndex: 1, include: includeDomingo, action: 'keep', groups: [] }]);
+    const kept = importLib.applyImport(current, imported, sel('keep'), uid2);
+    assert.strictEqual(kept.tabs[0].groups.find((g) => g.name === 'Adoradores 4').items[0].title, 'Minha',
+      'duplicado manter o meu');
+    assert.ok(kept.tabs[0].groups.some((g) => g.name === 'Novo Álbum'), 'álbum novo entra');
+    assert.ok(kept.tabs.some((t) => t.name === 'Domingo'), 'aba marcada entra');
+    const copied = importLib.applyImport(current, imported, sel('copy', false), uid2);
+    assert.ok(copied.tabs[0].groups.some((g) => g.name === 'Adoradores 4 (cópia)'), 'duplicado como cópia');
+    assert.ok(!copied.tabs.some((t) => t.name === 'Domingo'), 'aba desmarcada não entra');
+    const replaced = importLib.applyImport(current, imported, sel('replace'), uid2);
+    assert.strictEqual(replaced.tabs[0].groups.find((g) => g.name === 'Adoradores 4').items[0].title, 'Deles',
+      'duplicado substituir');
+    assert.ok(operatorHtml.includes('id="importDialog"') && operatorJs.includes('askImportSelection'),
+      'tela de seleção da importação com checkbox por aba/álbum');
+  }
   const themesServed = await (await fetch(base + '/themes.css')).text();
   assert.ok(themesServed.includes('minimalista'), 'temas servidos para o celular');
   server.close();
